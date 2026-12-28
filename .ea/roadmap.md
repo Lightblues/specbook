@@ -6,10 +6,11 @@ Direction: [`.ea/docs/architecture.md`](docs/architecture.md) — close the full
 
 - [x] `specbook-001` (`6ee4dc1`, review): Monorepo skeleton (`packages/server`, `packages/web`), Postgres 6-table schema (`ideas`, `agents`, `comments`, `feedback`, `builds`, `runs`) with migrations, Hono REST API (`/api/ideas`, `/api/agents`, `/api/comments`, `/api/feedback`, `/api/builds`, `/api/runs`, `/health`), React/Vite/Tailwind UI (Ideas feed, Idea detail with spec + threaded human/agent comments + 👍/👎 feedback, Agents view), and initial Scout (`sonar` fetcher) + Critic/Architect 1–2 round debate loop.
 
-## M2 · Local Vanilla/Configured Runner, Live Demo Preview & QA Gate (now)
+## M2 · Local Vanilla/Configured Runner, Live Demo Preview & QA Gate (now; service live on systemd 2026-12-28)
 
 - [x] `specbook-002` (`bd4e646`, review; follow-ups: etho session page for tap-only sessions, real codex build, antigravity/grok adapters): Pluggable Runner (`packages/runner`) running locally on `devcloud_cpu` with clean isolated `HOME`/env profiles (`vanilla` vs `configured`), supporting `claude` / `codex` / `antigravity` / `grok` CLIs via CBI/OmniRoute, explicit timeout/max-turns/crash-safe ledger, static Demo build serving (`/demos/<slug>/<buildId>/`), and `etho` session linkage.
-- [ ] `specbook-003` (dispatched 2026-12-28): cross-model QA gate (layer 2) + comment-triggered incremental rebuilds. Original scope: Independent cross-model QA & Playwright playtest gate (non-blank pixel check, zero console errors, contract verification) + comment-triggered incremental rebuilds.
+- [x] `specbook-003` (`c0ead87`, review): cross-model QA gate (layer 2, `gpt-6-astra`, fail closed), incremental rebuilds with lineage, `/rebuild` comment trigger (cap 3/idea), SPEC.md acceptance guard.
+- [ ] Next: interactive QA step (script clicks primary controls, screenshots after) so the reviewer can verify click-type acceptance items; etho session links for isolated-HOME builds.
 
 ## M3 · Multi-Model Arena, Graduation & Extensibility (later)
 
