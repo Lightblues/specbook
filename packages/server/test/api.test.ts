@@ -19,6 +19,9 @@ test("slugify and extractJson", () => {
   assert.equal(slugify("中文"), "idea");
   assert.deepEqual(extractJson('sure:\n```json\n{"a":[1]}\n```'), { a: [1] });
   assert.deepEqual(extractJson('prefix {"b":2} suffix'), { b: 2 });
+  // a fenced reply whose string value itself contains ``` fences (Scout spec_md, seen 2026-12-28)
+  const inner = { ideas: [{ title: "T", spec_md: "## Run\n```bash\nnpm run dev\n```\nok" }] };
+  assert.deepEqual(extractJson("```json\n" + JSON.stringify(inner) + "\n```"), inner);
 });
 
 test("nextDebateRound caps autonomous rounds since the last human comment", () => {
