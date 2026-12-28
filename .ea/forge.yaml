@@ -1,0 +1,5 @@
+schema_version: 1
+prefix: specbook
+sync: local
+delivery: commit
+review: false

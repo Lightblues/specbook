@@ -1,0 +1,18 @@
+# specbook roadmap (v1)
+
+Direction: [`.ea/docs/architecture.md`](docs/architecture.md) — close the full **Idea Capture → Agora Debate → Automated Demo Build (Vanilla vs Configured Harness) → Independent QA & Audit** loop, optimizing for quality and extensibility first (CBI tokens, full audit trail in Postgres + `etho`).
+
+## M1 · Core Hub & Agora Loop (now)
+
+- [ ] `specbook-001`: Monorepo skeleton (`packages/server`, `packages/web`), Postgres 6-table schema (`ideas`, `agents`, `comments`, `feedback`, `builds`, `runs`) with migrations, Hono REST API (`/api/ideas`, `/api/agents`, `/api/comments`, `/api/feedback`, `/api/builds`, `/api/runs`, `/health`), React/Vite/Tailwind UI (Ideas feed, Idea detail with spec + threaded human/agent comments + 👍/👎 feedback, Agents view), and initial Scout (`sonar` fetcher) + Critic/Architect 1–2 round debate loop.
+
+## M2 · Local Vanilla/Configured Runner, Live Demo Preview & QA Gate (next)
+
+- [ ] `specbook-002`: Pluggable Runner (`packages/runner`) running locally on `devcloud_cpu` with clean isolated `HOME`/env profiles (`vanilla` vs `configured`), supporting `claude` / `codex` / `antigravity` / `grok` CLIs via CBI/OmniRoute, explicit timeout/max-turns/crash-safe ledger, static Demo build serving (`/demos/<slug>/<buildId>/`), and `etho` session linkage.
+- [ ] `specbook-003`: Independent cross-model QA & Playwright playtest gate (non-blank pixel check, zero console errors, contract verification) + comment-triggered incremental rebuilds.
+
+## M3 · Multi-Model Arena, Graduation & Extensibility (later)
+
+- [ ] Side-by-side multi-model / vanilla-vs-configured comparison view per Idea (quality, turns, duration, QA pass rate, `etho` trace link).
+- [ ] One-click "Graduate" export from a winning Demo into a standalone repository with `forge` + `baton`.
+- [ ] Optional `hangar` AGS sandbox execution backend (drop-in behind the same Runner interface).
