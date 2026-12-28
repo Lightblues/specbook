@@ -30,7 +30,7 @@ export function IdeaPage() {
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-[1_1_20rem]">
           <h1 className="text-xl font-semibold tracking-tight">{idea.title}</h1>
           {idea.summary && <p className="muted mt-1">{idea.summary}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">

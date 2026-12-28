@@ -84,13 +84,15 @@ export function IdeasPage() {
         </div>
       )}
 
-      <ul className="grid gap-3 md:grid-cols-2">
+      <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {ideas.data?.map((idea) => (
-          <li key={idea.id}>
+          <li key={idea.id} className="min-w-0">
             <Link to={`/ideas/${idea.slug}`} className="card block h-full p-4 transition hover:border-indigo-400 dark:hover:border-indigo-500">
               <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
-                  <h2 className="truncate font-semibold">{idea.title}</h2>
+                  <h2 className="line-clamp-2 font-semibold break-words" title={idea.title}>
+                    {idea.title}
+                  </h2>
                   <p className="muted mt-1 line-clamp-2 text-sm">{idea.summary || "No summary."}</p>
                 </div>
                 <div
