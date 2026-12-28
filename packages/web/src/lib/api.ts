@@ -51,6 +51,10 @@ export interface Build {
   duration_ms: string | null;
   created_at: string;
   finished_at: string | null;
+  parent_build_id?: string | null;
+  trigger_comment_id?: string | null;
+  rebuild_instructions?: string | null;
+  trigger?: "manual" | "rebuild" | "comment" | "agent";
 }
 
 export interface QaViewport {
@@ -68,11 +72,53 @@ export interface QaViewport {
   failed_requests: string[];
 }
 
-export interface QaReport {
+export interface SpecGuard {
+  pass: boolean;
+  removed: string[];
+  weakened: { before: string; after: string }[];
+  added: string[];
+  dropped_by_idea_edit: string[];
+}
+
+/** Layer 1: deterministic smoke (+ SPEC.md guard). Builds before specbook-003 store only this shape. */
+export interface SmokeReport {
   pass: boolean;
   failures: string[];
   viewports?: QaViewport[];
   checked_at?: string;
+  spec_guard?: SpecGuard;
+}
+
+export interface ReviewVerdict {
+  pass: boolean;
+  summary: string;
+  blockers: string[];
+  majors: string[];
+  minors: string[];
+  scores: Record<string, number>;
+  checks: { item: string; status: string; note: string }[];
+  change_request: string | null;
+}
+
+/** Layer 2: cross-model review. */
+export interface ReviewReport {
+  status: "passed" | "failed" | "error" | "skipped" | "not_run";
+  pass?: boolean | null;
+  reason: string | null;
+  model?: string | null;
+  builder_model?: string;
+  model_choice?: { model: string; fallback: boolean; reason: string } | null;
+  verdict?: ReviewVerdict | null;
+  tokens?: number | null;
+  cost_usd?: number | null;
+  duration_ms?: number;
+}
+
+/** builds.qa_report_json: the gate (pass = both layers) with `smoke` and `review` sections. */
+export interface QaReport extends SmokeReport {
+  gate?: "smoke+review" | "smoke_only" | "none";
+  smoke?: SmokeReport | null;
+  review?: ReviewReport;
 }
 
 export const ACTIVE_BUILD = ["queued", "running", "qa"];

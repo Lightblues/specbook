@@ -20,7 +20,9 @@ class FakeRunner implements RunnerBackend {
   }
   async run(job: BuildJob, hooks: RunHooks = {}): Promise<BuildResult> {
     this.jobs.push(job);
+    const runDir = join(this.runsDir, job.ideaSlug, job.buildId);
     const base = {
+      runDir,
       exitCode: 0,
       workspaceDir: `/ws/${job.buildId}`,
       logPath: `/ws/${job.buildId}/run.jsonl`,
@@ -100,7 +102,7 @@ describe("build lifecycle against specbook_test", { skip: url ? false : "no SPEC
     assert.ok(build.finished_at);
     const detail = (await call("GET", `/api/ideas/${idea.slug}`)).json;
     assert.equal(detail.status, "live");
-    const run = detail.runs.find((r: any) => r.build_id === b.json.id);
+    const run = detail.runs.find((r: any) => r.build_id === b.json.id && r.kind === "build");
     assert.equal(run.kind, "build");
     assert.equal(run.status, "succeeded");
     assert.equal(run.model, "claude-opus-5.5");
@@ -129,8 +131,10 @@ describe("build lifecycle against specbook_test", { skip: url ? false : "no SPEC
     assert.deepEqual(build.qa_report_json.failures, ["desktop: blank render"]);
     assert.equal((await call("GET", `/api/ideas/${idea.slug}`)).json.status, "shortlisted");
     const runs = (await call("GET", `/api/runs?idea=${idea.slug}`)).json;
+    assert.equal(runs.filter((r: any) => r.kind === "qa").length, 0, "no review after a failed smoke");
     assert.equal(runs[0].status, "failed");
     assert.match(runs[0].summary, /QA smoke failed/);
+    assert.equal(build.qa_report_json.review.status, "not_run");
     // A spec-less idea is built from its title and summary.
     assert.match(runner.jobs.at(-1)!.specMd, /^# Broken Demo/);
   });
@@ -154,7 +158,7 @@ describe("build lifecycle against specbook_test", { skip: url ? false : "no SPEC
     assert.equal(runningCancel.json.was, "running");
     assert.equal(runningCancel.json.status, "failed");
     const runs = (await call("GET", `/api/runs?idea=${idea.slug}`)).json;
-    assert.equal(runs.find((r: any) => r.build_id === a.id).status, "stopped");
+    assert.equal(runs.find((r: any) => r.build_id === a.id && r.kind === "build").status, "stopped");
     assert.equal((await call("GET", `/api/ideas/${idea.slug}`)).json.status, "building"); // b2 still running
 
     await call("POST", `/api/builds/${b2.id}/cancel`);

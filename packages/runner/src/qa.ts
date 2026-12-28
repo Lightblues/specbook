@@ -25,6 +25,34 @@ export interface QaOptions {
   browser?: Browser;
 }
 
+/**
+ * Compact text view of the rendered page for the cross-model reviewer: title, an outline of
+ * headings and interactive controls (with their visible labels and state), then the visible text.
+ * Runs in the page; kept as a string so the bundle does not depend on DOM typings.
+ */
+const DOM_SUMMARY = `(() => {
+  const out = [];
+  const clip = (s, n) => { s = String(s || "").replace(/\\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
+  out.push("title: " + clip(document.title, 200));
+  const sel = "h1,h2,h3,h4,button,a[href],input,select,textarea,canvas,svg,[role=button],[role=tab],[role=slider],[contenteditable=true],label";
+  const els = Array.from(document.querySelectorAll(sel)).slice(0, 300);
+  out.push("outline (" + els.length + " elements):");
+  for (const e of els) {
+    const r = e.getBoundingClientRect();
+    const vis = r.width > 0 && r.height > 0 ? "" : " [hidden]";
+    const tag = e.tagName.toLowerCase();
+    const attrs = [];
+    for (const a of ["id", "type", "name", "placeholder", "aria-label", "role", "value", "href", "disabled", "checked"]) {
+      const v = a === "value" ? e.value : e.getAttribute(a);
+      if (v !== null && v !== undefined && v !== "") attrs.push(a + "=" + clip(v, 60));
+    }
+    const size = tag === "canvas" || tag === "svg" ? " " + Math.round(r.width) + "x" + Math.round(r.height) : "";
+    out.push("- <" + tag + (attrs.length ? " " + attrs.join(" ") : "") + ">" + size + vis + " " + clip(e.innerText || e.textContent || "", 120));
+  }
+  out.push("", "visible text:", clip(document.body ? document.body.innerText : "", 6000));
+  return out.join("\\n");
+})()`;
+
 export async function runQa(opts: QaOptions): Promise<QaReport> {
   const minStd = opts.minPixelStddev ?? 3;
   const minColors = opts.minDistinctColors ?? 3;
@@ -89,6 +117,10 @@ export async function runQa(opts: QaOptions): Promise<QaReport> {
         }));
         v.text_length = dom.text;
         v.element_count = dom.elements;
+        if (vp.name === "desktop") {
+          writeFileSync(join(opts.outDir, "dom.txt"), await page.evaluate(DOM_SUMMARY));
+          report.dom_file = "dom.txt";
+        }
         const file = join(opts.outDir, `${vp.name}.png`);
         const png = await page.screenshot({ path: file, fullPage: false });
         v.screenshot = `${vp.name}.png`;

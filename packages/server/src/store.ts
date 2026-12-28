@@ -430,3 +430,89 @@ export async function finishRun(
     [id, input.status, input.summary ?? null, input.tokens ?? null, input.model ?? null, Date.now() - input.started],
   );
 }
+
+// ---------- rebuilds ----------
+
+export const REBUILD_TRIGGERS = ["rebuild", "comment", "agent"] as const;
+export type RebuildTrigger = (typeof REBUILD_TRIGGERS)[number];
+/** Roles whose `/rebuild` comment counts as a change request. */
+export const REBUILD_AGENT_ROLES = ["qa", "critic"];
+export const DEFAULT_AUTO_REBUILD_CAP = 3;
+
+/** `/rebuild` at the very start of a comment, then optional instructions. Returns null when it is not a trigger. */
+export function parseRebuildCommand(body: string): { instructions: string } | null {
+  const m = /^\s*\/rebuild(?=\s|$)([\s\S]*)$/i.exec(body);
+  return m ? { instructions: m[1].trim() } : null;
+}
+
+/**
+ * Queues a rebuild of `parentId`: same model, harness, profile and builder agent, workspace cloned
+ * from the parent's git_commit. Bounded per idea: never while another build of the idea is active,
+ * and comment/agent-triggered rebuilds stop at `autoCap`. The checks and the insert run under a
+ * row lock on the idea, so two triggers cannot both pass them.
+ */
+export async function queueRebuild(
+  db: Db,
+  parentId: string,
+  input: { trigger: RebuildTrigger; comment_id?: string | null; instructions?: string | null; autoCap?: number },
+) {
+  if (!UUID_RE.test(parentId)) throw new HttpError(404, `build not found: ${parentId}`);
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const p = await client.query<{ id: string; idea_id: string; agent_id: string | null; model: string; harness: string; profile: string; status: string; git_commit: string | null }>(
+      `SELECT id, idea_id, agent_id, model, harness, profile, status, git_commit FROM builds WHERE id = $1`,
+      [parentId],
+    );
+    const parent = p.rows[0];
+    if (!parent) throw new HttpError(404, `build not found: ${parentId}`);
+    await client.query(`SELECT 1 FROM ideas WHERE id = $1 FOR UPDATE`, [parent.idea_id]);
+    const active = await client.query<{ id: string }>(
+      `SELECT id FROM builds WHERE idea_id = $1 AND status IN ('queued','running','qa') LIMIT 1`,
+      [parent.idea_id],
+    );
+    if (active.rows[0]) throw new HttpError(409, `another build of this idea is active (${active.rows[0].id})`);
+    if (!["live", "failed"].includes(parent.status)) throw new HttpError(409, `build ${parentId} is still ${parent.status}`);
+    if (!parent.git_commit) throw new HttpError(409, `build ${parentId} has no workspace commit to continue from; start a new build instead`);
+    if (input.trigger !== "rebuild") {
+      const cap = input.autoCap ?? DEFAULT_AUTO_REBUILD_CAP;
+      const n = await client.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM builds WHERE idea_id = $1 AND trigger IN ('comment','agent')`,
+        [parent.idea_id],
+      );
+      if (n.rows[0].n >= cap) throw new HttpError(409, `automatic rebuild cap reached for this idea (${n.rows[0].n}/${cap}); use the Rebuild button`);
+    }
+    let instructions = input.instructions?.trim() || null;
+    if (input.comment_id) {
+      if (!UUID_RE.test(input.comment_id)) throw new HttpError(400, "comment_id does not belong to this idea");
+      const c = await client.query<{ body_md: string }>(`SELECT body_md FROM comments WHERE id = $1 AND idea_id = $2`, [input.comment_id, parent.idea_id]);
+      if (!c.rows[0]) throw new HttpError(400, "comment_id does not belong to this idea");
+      if (!instructions) {
+        const body = c.rows[0].body_md;
+        instructions = (parseRebuildCommand(body)?.instructions ?? body).trim() || null;
+      }
+    }
+    const { rows } = await client.query(
+      `INSERT INTO builds (idea_id, agent_id, model, harness, profile, status, parent_build_id, trigger_comment_id, rebuild_instructions, trigger)
+       VALUES ($1,$2,$3,$4,$5,'queued',$6,$7,$8,$9) RETURNING *`,
+      [parent.idea_id, parent.agent_id, parent.model, parent.harness, parent.profile, parent.id, input.comment_id ?? null, instructions, input.trigger],
+    );
+    await client.query(`UPDATE ideas SET updated_at = now() WHERE id = $1`, [parent.idea_id]);
+    await client.query("COMMIT");
+    return rows[0] as { id: string; idea_id: string; status: string; parent_build_id: string; [k: string]: unknown };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/** The build a `/rebuild` comment continues from: the idea's most recent build. */
+export async function latestBuild(db: Db, ideaId: string) {
+  const { rows } = await db.query<{ id: string; status: string }>(
+    `SELECT id, status FROM builds WHERE idea_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [ideaId],
+  );
+  return rows[0] ?? null;
+}

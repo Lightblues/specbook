@@ -13,6 +13,9 @@ await migrate(db);
 const seeded = await seedAgents(db);
 if (seeded) console.log(`seeded ${seeded} agents`);
 
+const llm = env.OMNIROUTER_API_KEY
+  ? omniRouterLlm({ baseUrl: env.OMNIROUTER_URL ?? "http://127.0.0.1:33036", apiKey: env.OMNIROUTER_API_KEY })
+  : null;
 const runsDir = env.SPECBOOK_RUNS_DIR ?? "/data/specbook/runs";
 // Builds use a dedicated router key when set (SPECBOOK_RUNNER_API_KEY), else the server's OmniRoute key.
 const runnerKey = env.SPECBOOK_RUNNER_API_KEY ?? env.OMNIROUTER_API_KEY;
@@ -27,6 +30,9 @@ const executor = runnerKey
         defaultTimeoutMs: env.SPECBOOK_BUILD_TIMEOUT_MS ? Number(env.SPECBOOK_BUILD_TIMEOUT_MS) : undefined,
         defaultMaxTurns: env.SPECBOOK_BUILD_MAX_TURNS ? Number(env.SPECBOOK_BUILD_MAX_TURNS) : undefined,
       }),
+      // Layer 2 of the QA gate (cross-model review) needs model access; without it builds go live on the smoke alone.
+      llm,
+      qaFallbacks: env.SPECBOOK_QA_FALLBACK_MODELS ? env.SPECBOOK_QA_FALLBACK_MODELS.split(",").map((m) => m.trim()).filter(Boolean) : undefined,
       concurrency: Number(env.SPECBOOK_BUILD_CONCURRENCY ?? 2),
     })
   : null;
@@ -37,13 +43,12 @@ if (executor) {
 
 const app = createApp({
   db,
-  llm: env.OMNIROUTER_API_KEY
-    ? omniRouterLlm({ baseUrl: env.OMNIROUTER_URL ?? "http://127.0.0.1:33036", apiKey: env.OMNIROUTER_API_KEY })
-    : null,
+  llm,
   sonar: env.SONAR_KEY ? sonarClient({ baseUrl: env.SONAR_URL ?? "http://127.0.0.1:33026", apiKey: env.SONAR_KEY }) : null,
   webDist: env.SPECBOOK_WEB_DIST ?? fileURLToPath(new URL("../../web/dist", import.meta.url)),
   runsDir,
   executor,
+  autoRebuildCap: env.SPECBOOK_AUTO_REBUILD_CAP ? Number(env.SPECBOOK_AUTO_REBUILD_CAP) : undefined,
 });
 
 const port = Number(env.PORT ?? 33049);

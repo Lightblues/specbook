@@ -1,14 +1,38 @@
 // In-process build queue: bounded concurrency, cancel by AbortController (the runner kills the
 // harness's process group), and atomic Postgres transitions for builds, runs and ideas.
-import type { BuildJob, BuildResult, RunnerBackend, RunnerProfile } from "@specbook/runner";
+// The QA gate has two layers: the runner's deterministic smoke (plus the SPEC.md guard), then the
+// cross-model review here (review.ts). A build is `live` only when every layer that ran passed.
+import { join } from "node:path";
+import type { BuildJob, BuildResult, QaReport, RebuildParent, RunnerBackend, RunnerProfile } from "@specbook/runner";
 import type { Db } from "./db/index.ts";
+import type { Llm } from "./llm.ts";
+import { crossModelReview, reviewFailures, type ReviewReport } from "./review.ts";
 import { HttpError } from "./util.ts";
 
 export interface ExecutorOptions {
   db: Db;
   runner: RunnerBackend;
+  /** Model access for the cross-model review (layer 2). Without it the review is recorded as skipped. */
+  llm?: Llm | null;
+  /** Reviewer models to fall back to when the QA agent shares the builder's family. */
+  qaFallbacks?: string[];
   concurrency?: number;
   log?: (msg: string) => void;
+}
+
+/**
+ * What lands in builds.qa_report_json. `pass` is the gate's decision (= builds.qa_pass):
+ *   gate "smoke+review": smoke and review both passed;
+ *   gate "smoke_only":   the review was skipped (no model access or no enabled QA agent), so the
+ *                        build went live on the deterministic smoke alone; the UI flags it.
+ */
+export interface GateReport {
+  pass: boolean;
+  gate: "smoke+review" | "smoke_only" | "none";
+  failures: string[];
+  smoke: QaReport | null;
+  review: ReviewReport | { status: "not_run"; reason: string };
+  checked_at: string;
 }
 
 interface BuildRow {
@@ -24,6 +48,15 @@ interface BuildRow {
   spec_md: string;
   summary: string;
   system_prompt: string | null;
+  parent_build_id: string | null;
+  rebuild_instructions: string | null;
+}
+
+interface QaAgentRow {
+  id: string;
+  slug: string;
+  model: string;
+  system_prompt: string;
 }
 
 const ACTIVE = ["queued", "running", "qa"];
@@ -31,6 +64,8 @@ const ACTIVE = ["queued", "running", "qa"];
 export class BuildExecutor {
   private db: Db;
   private runner: RunnerBackend;
+  private llm: Llm | null;
+  private qaFallbacks: string[] | undefined;
   private concurrency: number;
   private log: (msg: string) => void;
   private pending: string[] = [];
@@ -41,6 +76,8 @@ export class BuildExecutor {
   constructor(o: ExecutorOptions) {
     this.db = o.db;
     this.runner = o.runner;
+    this.llm = o.llm ?? null;
+    this.qaFallbacks = o.qaFallbacks;
     this.concurrency = Math.max(1, o.concurrency ?? 2);
     this.log = o.log ?? ((m) => console.log(m));
   }
@@ -62,7 +99,7 @@ export class BuildExecutor {
     );
     await this.db.query(
       `UPDATE runs SET status = 'failed', summary = coalesce(summary, 'server restarted during the build'), finished_at = now()
-       WHERE kind = 'build' AND status = 'running'`,
+       WHERE kind IN ('build','qa') AND status = 'running' AND build_id IS NOT NULL`,
     );
     const queued = await this.db.query<{ id: string }>(`SELECT id FROM builds WHERE status = 'queued' ORDER BY created_at`);
     for (const r of queued.rows) this.enqueue(r.id);
@@ -137,7 +174,7 @@ export class BuildExecutor {
   private async execute(buildId: string, ac: AbortController) {
     const { rows } = await this.db.query<BuildRow>(
       `SELECT b.id, b.idea_id, b.agent_id, b.model, b.harness, b.profile, b.status,
-              i.slug, i.title, i.spec_md, i.summary, a.system_prompt
+              b.parent_build_id, b.rebuild_instructions, i.slug, i.title, i.spec_md, i.summary, a.system_prompt
        FROM builds b JOIN ideas i ON i.id = b.idea_id LEFT JOIN agents a ON a.id = b.agent_id
        WHERE b.id = $1`,
       [buildId],
@@ -171,6 +208,16 @@ export class BuildExecutor {
     }
 
     const spec = b.spec_md.trim() ? b.spec_md : `# ${b.title}\n\n${b.summary}`;
+    let parent: RebuildParent | undefined;
+    if (b.parent_build_id) {
+      try {
+        parent = await this.parentFor(b.parent_build_id, b.rebuild_instructions);
+      } catch (e) {
+        const result = failedResult(`rebuild: ${(e as Error).message}`);
+        await this.finish(buildId, runId, b.idea_id, result, gateReport(result, notRun("the build did not start")));
+        return;
+      }
+    }
     const job: BuildJob = {
       buildId,
       ideaSlug: b.slug,
@@ -180,6 +227,7 @@ export class BuildExecutor {
       harness: b.harness,
       profile: b.profile,
       systemPrompt: b.system_prompt || undefined,
+      parent,
     };
     let result: BuildResult;
     try {
@@ -190,26 +238,109 @@ export class BuildExecutor {
         },
       });
     } catch (e) {
-      result = {
-        outcome: "failed",
-        live: false,
-        exitCode: null,
-        summary: `runner threw: ${(e as Error).message}`,
-        workspaceDir: "",
-        logPath: "",
-        gitCommit: null,
-        previewUrl: null,
-        qa: null,
-        usage: { sessionId: null, turns: null, tokens: null, costUsd: null, isError: true, resultText: null },
-        durationMs: 0,
-      };
+      result = failedResult(`runner threw: ${(e as Error).message}`);
     }
-    await this.finish(buildId, runId, b.idea_id, result);
+
+    // Layer 2: only after the harness finished and the smoke + SPEC.md guard passed.
+    let review: GateReport["review"] = notRun(result.qa ? "deterministic smoke failed" : "the build did not reach QA");
+    if (result.live && result.qa && !ac.signal.aborted) {
+      review = await this.review(b, result, ac.signal);
+      if (ac.signal.aborted) result = { ...result, outcome: "stopped", live: false, summary: "cancelled during cross-model review" };
+      else if (review.status === "passed" || review.status === "skipped") result = { ...result, live: true };
+      else
+        result = {
+          ...result,
+          outcome: "failed",
+          live: false,
+          summary: `QA review failed: ${review.reason ?? "no verdict"}`.slice(0, 1000),
+        };
+    }
+    await this.finish(buildId, runId, b.idea_id, result, gateReport(result, review));
     this.log(`build ${buildId} (${b.slug}): ${result.outcome}${result.live ? " live" : ""} in ${Math.round(result.durationMs / 1000)}s`);
   }
 
-  private async finish(buildId: string, runId: string, ideaId: string, r: BuildResult) {
-    const qaJson = r.qa ?? { pass: false, failures: [r.summary] };
+  /** The rebuild's starting point and the problems it has to fix, from the parent build. */
+  private async parentFor(parentId: string, instructions: string | null): Promise<RebuildParent> {
+    const { rows } = await this.db.query<{ id: string; git_commit: string | null; qa_report_json: Partial<GateReport> | null }>(
+      `SELECT id, git_commit, qa_report_json FROM builds WHERE id = $1`,
+      [parentId],
+    );
+    const p = rows[0];
+    if (!p) throw new Error(`parent build ${parentId} no longer exists`);
+    if (!p.git_commit) throw new Error(`parent build ${parentId} has no workspace commit`);
+    return { buildId: p.id, gitCommit: p.git_commit, feedback: parentFeedback(p.qa_report_json), instructions };
+  }
+
+  /** Runs the cross-model review and records it as a `runs` row of kind `qa`. */
+  private async review(b: BuildRow, result: BuildResult, signal: AbortSignal): Promise<ReviewReport> {
+    const qa = await this.db.query<QaAgentRow>(
+      `SELECT id, slug, model, system_prompt FROM agents WHERE role = 'qa' AND enabled ORDER BY created_at LIMIT 1`,
+    );
+    const agent = qa.rows[0] ?? null;
+    const started = Date.now();
+    const runRow = await this.db.query<{ id: string }>(
+      `INSERT INTO runs (agent_id, idea_id, build_id, kind, status, model, harness, profile)
+       VALUES ($1,$2,$3,'qa','running',$4,'llm','vanilla') RETURNING id`,
+      [agent?.id ?? null, b.idea_id, b.id, agent?.model ?? null],
+    );
+    const runId = runRow.rows[0].id;
+    let rep: ReviewReport;
+    try {
+      rep = await crossModelReview({
+        llm: this.llm,
+        qaAgent: agent,
+        builderModel: b.model,
+        runDir: result.runDir,
+        smoke: result.qa!,
+        changeRequest: b.parent_build_id ? b.rebuild_instructions : null,
+        fallbacks: this.qaFallbacks,
+        signal,
+      });
+    } catch (e) {
+      rep = {
+        status: "error",
+        pass: false,
+        reason: `review threw: ${(e as Error).message}`,
+        qa_agent: agent?.slug ?? null,
+        model: null,
+        model_choice: null,
+        builder_model: b.model,
+        verdict: null,
+        raw_reply: null,
+        tokens: null,
+        cost_usd: null,
+        request_id: null,
+        duration_ms: Date.now() - started,
+        checked_at: new Date().toISOString(),
+      };
+    }
+    // A review that produced a verdict (pass or fail) is a succeeded run; the verdict is in the summary.
+    const status = signal.aborted ? "stopped" : rep.status === "error" ? "failed" : "succeeded";
+    const v = rep.verdict;
+    const summary =
+      rep.status === "passed" || rep.status === "failed"
+        ? `${rep.status === "passed" ? "PASS" : "FAIL"} (${v!.blockers.length} blockers, ${v!.majors.length} majors) ${v!.summary}`
+        : `${rep.status}: ${rep.reason ?? ""}`;
+    await this.db.query(
+      `UPDATE runs SET status = $2, summary = $3, model = coalesce($4, model), tokens = $5, cost_usd = $6, duration_ms = $7,
+         log_path = $8, etho_session_id = $9, finished_at = now() WHERE id = $1`,
+      [
+        runId,
+        status,
+        summary.slice(0, 2000),
+        rep.model,
+        rep.tokens,
+        rep.cost_usd,
+        rep.duration_ms,
+        result.runDir ? join(result.runDir, "qa", "review.json") : null,
+        rep.request_id,
+      ],
+    );
+    if (rep.model_choice?.fallback) this.log(`build ${b.id}: QA model fallback: ${rep.model_choice.reason}`);
+    return rep;
+  }
+
+  private async finish(buildId: string, runId: string, ideaId: string, r: BuildResult, gate: GateReport) {
     const client = await this.db.connect();
     try {
       await client.query("BEGIN");
@@ -220,8 +351,8 @@ export class BuildExecutor {
         [
           buildId,
           r.live ? "live" : "failed",
-          r.qa ? r.qa.pass : null,
-          JSON.stringify(qaJson),
+          r.qa ? gate.pass : null,
+          JSON.stringify(gate),
           r.workspaceDir || null,
           r.gitCommit,
           r.previewUrl,
@@ -252,6 +383,52 @@ export class BuildExecutor {
     const { rows } = await this.db.query<{ idea_id: string }>(`SELECT idea_id FROM builds WHERE id = $1`, [buildId]);
     if (rows[0]) await setIdeaStatusAfterBuild(this.db, rows[0].idea_id);
   }
+}
+
+function failedResult(summary: string): BuildResult {
+  return {
+    outcome: "failed",
+    live: false,
+    exitCode: null,
+    summary,
+    runDir: "",
+    workspaceDir: "",
+    logPath: "",
+    gitCommit: null,
+    previewUrl: null,
+    qa: null,
+    usage: { sessionId: null, turns: null, tokens: null, costUsd: null, isError: true, resultText: null },
+    durationMs: 0,
+  };
+}
+
+function notRun(reason: string): GateReport["review"] {
+  return { status: "not_run", reason };
+}
+
+function gateReport(r: BuildResult, review: GateReport["review"]): GateReport {
+  const smoke = r.qa;
+  const failures = smoke ? [...smoke.failures] : [r.summary];
+  if (review.status !== "not_run") failures.push(...reviewFailures(review));
+  if (r.outcome === "stopped" && !failures.length) failures.push(r.summary);
+  const reviewOk = review.status === "passed" || review.status === "skipped";
+  return {
+    pass: Boolean(smoke?.pass) && reviewOk && r.live,
+    gate: !smoke ? "none" : review.status === "skipped" ? "smoke_only" : "smoke+review",
+    failures,
+    smoke,
+    review,
+    checked_at: new Date().toISOString(),
+  };
+}
+
+/** The parent's problems for the rebuild prompt: its gate failures, then the reviewer's majors. */
+export function parentFeedback(report: Partial<GateReport> | null): string[] {
+  if (!report) return [];
+  const out = [...(report.failures ?? [])];
+  const review = report.review as ReviewReport | undefined;
+  for (const m of review?.verdict?.majors ?? []) out.push(`review major: ${m}`);
+  return [...new Set(out)].slice(0, 30);
 }
 
 /**

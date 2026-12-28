@@ -106,3 +106,13 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS runs_started_idx ON runs (started_at DESC);
 CREATE INDEX IF NOT EXISTS runs_idea_idx ON runs (idea_id);
+
+-- M2b (specbook-003): incremental rebuilds. A rebuild continues from its parent's workspace commit.
+ALTER TABLE builds ADD COLUMN IF NOT EXISTS parent_build_id uuid REFERENCES builds(id) ON DELETE SET NULL;
+ALTER TABLE builds ADD COLUMN IF NOT EXISTS trigger_comment_id uuid REFERENCES comments(id) ON DELETE SET NULL;
+ALTER TABLE builds ADD COLUMN IF NOT EXISTS rebuild_instructions text;
+ALTER TABLE builds ADD COLUMN IF NOT EXISTS trigger text NOT NULL DEFAULT 'manual';
+DO $$ BEGIN
+  ALTER TABLE builds ADD CONSTRAINT builds_trigger_check CHECK (trigger IN ('manual','rebuild','comment','agent'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE INDEX IF NOT EXISTS builds_parent_idx ON builds (parent_build_id) WHERE parent_build_id IS NOT NULL;

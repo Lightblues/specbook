@@ -15,6 +15,29 @@ export interface BuildJob {
   systemPrompt?: string;
   maxTurns?: number;
   timeoutMs?: number;
+  /** Incremental rebuild: start from the parent build's workspace commit instead of an empty repo. */
+  parent?: RebuildParent;
+}
+
+export interface RebuildParent {
+  buildId: string;
+  gitCommit: string;
+  /** Why the parent was not good enough: its QA failures, blockers and majors. */
+  feedback: string[];
+  /** The reviewer's change request (comment body or the Rebuild form's instructions). */
+  instructions: string | null;
+}
+
+export interface SpecGuardResult {
+  pass: boolean;
+  contract_items: number;
+  final_items: number;
+  removed: string[];
+  weakened: { before: string; after: string }[];
+  added: string[];
+  /** Items of the parent build's SPEC.md that the idea's current spec no longer has (a human edit, not a failure). */
+  dropped_by_idea_edit: string[];
+  failures: string[];
 }
 
 export type BuildPhase = "running" | "qa";
@@ -41,6 +64,10 @@ export interface QaReport {
   dist_dir: string;
   failures: string[];
   viewports: QaViewport[];
+  /** Text dump of the desktop DOM for the cross-model reviewer (file name inside qa/). */
+  dom_file?: string | null;
+  /** Workspace SPEC.md compared with the build's contract (absent when the harness never ran). */
+  spec_guard?: SpecGuardResult;
 }
 
 export interface HarnessUsage {
@@ -56,10 +83,12 @@ export type BuildOutcome = "succeeded" | "failed" | "timeout" | "stopped";
 
 export interface BuildResult {
   outcome: BuildOutcome;
-  /** true only when the harness finished and the deterministic QA smoke passed. */
+  /** true only when the harness finished, the SPEC.md guard and the deterministic QA smoke passed (layer 1). */
   live: boolean;
   exitCode: number | null;
   summary: string;
+  /** <runsDir>/<slug>/<buildId>/ (SPEC.md, qa/, dist/); empty when the run never started. */
+  runDir: string;
   workspaceDir: string;
   logPath: string;
   gitCommit: string | null;

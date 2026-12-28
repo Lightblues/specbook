@@ -11,6 +11,7 @@ import { LocalRunner } from "../src/local.ts";
 import { groupAlive, runInGroup } from "../src/proc.ts";
 import { runQa } from "../src/qa.ts";
 import { safeJoin } from "../src/static.ts";
+import { acceptanceItems, checkSpecGuard } from "../src/specguard.ts";
 import { emptyUsage, type HarnessAdapter } from "../src/types.ts";
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), `sb-${p}-`));
@@ -95,6 +96,9 @@ describe("adapters", () => {
       u,
     );
     assert.deepEqual(u, { sessionId: "s-1", turns: 7, tokens: 135, costUsd: 0.42, isError: false, resultText: "done" });
+    // A second result (a background task woke the session) adds turns and tokens; cost is cumulative.
+    claudeAdapter.parseLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.5,"result":"late","usage":{"input_tokens":3,"output_tokens":2}}', u);
+    assert.deepEqual(u, { sessionId: "s-1", turns: 8, tokens: 140, costUsd: 0.5, isError: false, resultText: "late" });
     const e = emptyUsage();
     claudeAdapter.parseLine('{"type":"result","subtype":"error_max_turns","is_error":false,"num_turns":40}', e);
     assert.equal(e.isError, true);
@@ -264,7 +268,7 @@ describe("QA smoke (falsifiable)", () => {
     assert.match(r.gitCommit ?? "", /^[0-9a-f]{40}$/);
     assert.deepEqual(r.usage, { sessionId: "sess-42", turns: 3, tokens: 3, costUsd: 0.01, isError: false, resultText: "built" });
     const dir = join(runsDir, "counter", "b-1");
-    for (const f of ["SPEC.md", "run.jsonl", "dist/index.html", "qa/desktop.png", "qa/mobile.png", "qa/qa-report.json", "workspace/.git"])
+    for (const f of ["SPEC.md", "run.jsonl", "dist/index.html", "qa/desktop.png", "qa/mobile.png", "qa/qa-report.json", "qa/dom.txt", "workspace/.git"])
       assert.ok(existsSync(join(dir, f)), f);
     const dumped = readFileSync(join(dir, "workspace", "env.dump"), "utf8");
     assert.doesNotMatch(dumped, /host-omni/);
@@ -292,5 +296,131 @@ describe("QA smoke (falsifiable)", () => {
     const bad = await runner.run({ ...job, ideaSlug: "../etc" });
     assert.equal(bad.outcome, "failed");
     assert.match(bad.summary, /unsafe run path/);
+  });
+});
+
+describe("SPEC.md guard", () => {
+  const SPEC = `# Pomodoro\n\n## Goal\n- a focused timer\n\n## Acceptance checks\n- Clicking Start begins a 25:00 countdown\n- [ ] Pause keeps the remaining time\n- Works at 390px width without horizontal scroll\n\n## Notes\n- nice to have: sounds\n`;
+
+  test("acceptance items come from the acceptance section only (or every list item without one)", () => {
+    assert.deepEqual(acceptanceItems(SPEC), [
+      "clicking start begins a 25:00 countdown",
+      "pause keeps the remaining time",
+      "works at 390px width without horizontal scroll",
+    ]);
+    assert.deepEqual(acceptanceItems("# X\n- one\n- two\n```\n- not a list item\n```"), ["one", "two"]);
+  });
+
+  test("unchanged or extended spec passes; checking boxes and formatting are not a change", () => {
+    assert.equal(checkSpecGuard({ contract: SPEC, final: SPEC }).pass, true);
+    const extended = SPEC.replace("- [ ] Pause", "- [x] **Pause**").replace("## Notes", "- Reset returns to 25:00\n\n## Notes");
+    const r = checkSpecGuard({ contract: SPEC, final: extended });
+    assert.equal(r.pass, true, r.failures.join("; "));
+    assert.deepEqual(r.added, ["reset returns to 25:00"]);
+  });
+
+  test("a removed item fails", () => {
+    const r = checkSpecGuard({ contract: SPEC, final: SPEC.replace("- Works at 390px width without horizontal scroll\n", "") });
+    assert.equal(r.pass, false);
+    assert.deepEqual(r.removed, ["works at 390px width without horizontal scroll"]);
+    assert.match(r.failures[0], /acceptance item removed/);
+  });
+
+  test("a weakened (reworded) item fails", () => {
+    const r = checkSpecGuard({ contract: SPEC, final: SPEC.replace("begins a 25:00 countdown", "begins a countdown") });
+    assert.equal(r.pass, false);
+    assert.deepEqual(r.weakened, [{ before: "clicking start begins a 25:00 countdown", after: "clicking start begins a countdown" }]);
+  });
+
+  test("a deleted SPEC.md fails; a human edit of the idea spec since the parent is reported, not failed", () => {
+    assert.equal(checkSpecGuard({ contract: SPEC, final: null }).pass, false);
+    const edited = SPEC.replace("- Works at 390px width without horizontal scroll\n", "");
+    const r = checkSpecGuard({ contract: edited, final: edited, parent: SPEC });
+    assert.equal(r.pass, true);
+    assert.deepEqual(r.dropped_by_idea_edit, ["works at 390px width without horizontal scroll"]);
+  });
+});
+
+describe("LocalRunner rebuilds", () => {
+  let browser: Browser;
+  before(async () => {
+    browser = await chromium.launch({ headless: true });
+  });
+  after(async () => {
+    await browser?.close();
+  });
+  const SPEC = "# Counter\n\n## Acceptance checks\n- a button counts clicks\n- the count starts at 0\n";
+  const harness = (script: string) => {
+    const f = join(tmp("bin"), "h");
+    writeFileSync(f, `#!/bin/sh\n${script}\n`);
+    chmodSync(f, 0o755);
+    return f;
+  };
+
+  test("a rebuild continues from the parent's commit, gets the rebuild prompt, and the guard catches a weakened SPEC.md", async () => {
+    const runsDir = tmp("runs");
+    const prompts: string[] = [];
+    const mk = (script: string) =>
+      new LocalRunner({
+        runsDir,
+        routerBaseUrl: "http://127.0.0.1:1",
+        routerApiKey: "k",
+        adapters: { claude: { ...claudeAdapter, binary: harness(script), args: ({ prompt }) => (prompts.push(prompt), []) } },
+        qa: { browser, settleMs: 50 },
+      });
+    const job = { ideaSlug: "counter", ideaTitle: "Counter", specMd: SPEC, model: "m", harness: "claude", profile: "vanilla" as const };
+    const first = await mk(`mkdir -p dist && cat > dist/index.html <<'HTML'\n${VALID}\nHTML\necho v1 > notes.txt`).run({ ...job, buildId: "p-1" });
+    assert.equal(first.outcome, "succeeded", first.summary);
+    assert.ok(first.qa?.spec_guard?.pass);
+
+    // The child sees the parent's files, appends to them, and is told what to fix.
+    const child = await mk(`test -f notes.txt || exit 3\necho v2 >> notes.txt`).run({
+      ...job,
+      buildId: "c-1",
+      parent: { buildId: "p-1", gitCommit: first.gitCommit!, feedback: ["review blocker: count resets"], instructions: "add a reset button" },
+    });
+    assert.equal(child.outcome, "succeeded", child.summary);
+    const ws = join(runsDir, "counter", "c-1", "workspace");
+    assert.equal(readFileSync(join(ws, "notes.txt"), "utf8"), "v1\nv2\n");
+    assert.match(prompts.at(-1)!, /previous build \(p-1/);
+    assert.match(prompts.at(-1)!, /review blocker: count resets/);
+    assert.match(prompts.at(-1)!, /add a reset button/);
+    assert.match(prompts.at(-1)!, /SPEC\.md is the contract and is read-only/);
+    // The parent's workspace is untouched.
+    assert.equal(readFileSync(join(runsDir, "counter", "p-1", "workspace", "notes.txt"), "utf8"), "v1\n");
+
+    // A rebuild that rewrites an acceptance item fails with a clear reason even though the demo renders.
+    const weak = await mk(`sed -i 's/the count starts at 0/the count starts somewhere/' SPEC.md`).run({
+      ...job,
+      buildId: "c-2",
+      parent: { buildId: "c-1", gitCommit: child.gitCommit!, feedback: [], instructions: null },
+    });
+    assert.equal(weak.outcome, "failed");
+    assert.equal(weak.live, false);
+    assert.match(weak.summary, /^SPEC\.md guard failed: SPEC\.md guard: acceptance item changed/);
+    assert.equal(weak.qa?.spec_guard?.weakened.length, 1);
+    const onDisk = JSON.parse(readFileSync(join(runsDir, "counter", "c-2", "qa", "qa-report.json"), "utf8"));
+    assert.equal(onDisk.pass, false);
+    // The authoritative copy in the run dir keeps the contract.
+    assert.equal(readFileSync(join(runsDir, "counter", "c-2", "SPEC.md"), "utf8"), SPEC);
+
+    const gone = await mk(`rm SPEC.md`).run({ ...job, buildId: "c-3", parent: { buildId: "c-1", gitCommit: child.gitCommit!, feedback: [], instructions: null } });
+    assert.match(gone.summary, /SPEC\.md was deleted/);
+  });
+
+  test("a rebuild whose parent workspace is missing fails before running", async () => {
+    const runner = new LocalRunner({ runsDir: tmp("runs"), routerBaseUrl: "http://127.0.0.1:1", routerApiKey: "k", adapters: { claude: { ...claudeAdapter, binary: "/bin/true", args: () => [] } } });
+    const r = await runner.run({
+      buildId: "c-9",
+      ideaSlug: "x",
+      ideaTitle: "X",
+      specMd: "",
+      model: "m",
+      harness: "claude",
+      profile: "vanilla",
+      parent: { buildId: "p-9", gitCommit: "a".repeat(40), feedback: [], instructions: null },
+    });
+    assert.equal(r.outcome, "failed");
+    assert.match(r.summary, /parent workspace is missing/);
   });
 });

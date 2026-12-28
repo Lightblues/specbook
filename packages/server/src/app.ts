@@ -17,9 +17,13 @@ import {
   listAgents,
   listBuilds,
   listIdeas,
+  latestBuild,
   listRuns,
+  parseRebuildCommand,
   PROFILES,
   queueBuild,
+  queueRebuild,
+  REBUILD_AGENT_ROLES,
   ROLES,
   SOURCE_KINDS,
   updateAgent,
@@ -52,6 +56,8 @@ export interface AppOptions extends AgoraDeps {
   runsDir?: string;
   /** Executes builds; without one, builds are only queued (M1 behaviour). */
   executor?: BuildExecutor | null;
+  /** Per-idea cap on comment- and agent-triggered rebuilds (default 3). */
+  autoRebuildCap?: number;
 }
 
 // ---------- input validation (small, explicit; no schema library) ----------
@@ -120,6 +126,14 @@ function url(b: Body, key: string): string | null | undefined {
 export function createApp(opts: AppOptions) {
   const { db } = opts;
   const app = new Hono();
+
+  /** Sets the idea `building` and hands the build to the executor (when there is one). */
+  const startBuild = async (build: { id: string; idea_id: string }, run = true) => {
+    if (!run || !opts.executor) return false;
+    await db.query(`UPDATE ideas SET status = 'building', updated_at = now() WHERE id = $1 AND status NOT IN ('graduated','archived')`, [build.idea_id]);
+    opts.executor.enqueue(build.id);
+    return true;
+  };
 
   app.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
@@ -210,7 +224,32 @@ export function createApp(opts: AppOptions) {
       body_md: str(b, "body_md", { required: true, max: 20_000 })!,
       round: round as number | undefined,
     });
-    return c.json(comment, 201);
+    // `/rebuild ...` from a human, or from the QA / Critic agent, queues a rebuild of the idea's latest build.
+    let rebuild: Record<string, unknown> | null = null;
+    const cmd = parseRebuildCommand(comment.body_md);
+    if (cmd) {
+      let role: string | null = null;
+      if (comment.agent_id) role = (await db.query<{ role: string }>(`SELECT role FROM agents WHERE id = $1`, [comment.agent_id])).rows[0]?.role ?? null;
+      if (comment.author_type === "agent" && !REBUILD_AGENT_ROLES.includes(role ?? "")) {
+        rebuild = { error: `only human, QA or Critic comments can trigger a rebuild (agent role: ${role})` };
+      } else {
+        const last = await latestBuild(db, idea.id);
+        if (!last) rebuild = { error: "this idea has no build to rebuild yet" };
+        else
+          try {
+            const b = await queueRebuild(db, last.id, {
+              trigger: comment.author_type === "human" ? "comment" : "agent",
+              comment_id: comment.id,
+              autoCap: opts.autoRebuildCap,
+            });
+            rebuild = { ...b, executing: await startBuild(b) };
+          } catch (e) {
+            if (!(e instanceof HttpError)) throw e;
+            rebuild = { error: e.message };
+          }
+      }
+    }
+    return c.json(cmd ? { ...comment, rebuild } : comment, 201);
   });
 
   // Feedback
@@ -237,12 +276,30 @@ export function createApp(opts: AppOptions) {
       harness: oneOf(b, "harness", HARNESSES),
       profile: oneOf(b, "profile", PROFILES),
     });
-    const run = bool(b, "run") ?? true;
-    if (run && opts.executor) {
-      await db.query(`UPDATE ideas SET status = 'building', updated_at = now() WHERE id = $1 AND status NOT IN ('graduated','archived')`, [idea.id]);
-      opts.executor.enqueue(build.id);
+    const executing = await startBuild(build, bool(b, "run") ?? true);
+    return c.json({ ...build, executing }, 201);
+  });
+
+  // Incremental rebuild of a finished build (the Rebuild button; not counted against the auto cap).
+  app.post("/api/builds/:id/rebuild", async (c) => {
+    const raw = await c.req.text();
+    let b: Body = {};
+    if (raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+        b = parsed as Body;
+      } catch {
+        throw new HttpError(400, "request body must be a JSON object");
+      }
     }
-    return c.json({ ...build, executing: Boolean(run && opts.executor) }, 201);
+    const build = await queueRebuild(db, c.req.param("id"), {
+      trigger: "rebuild",
+      comment_id: str(b, "comment_id"),
+      instructions: str(b, "instructions", { max: 4000 }),
+    });
+    const executing = await startBuild(build, bool(b, "run") ?? true);
+    return c.json({ ...build, executing }, 201);
   });
 
   app.get("/api/builds/:id", async (c) => {
@@ -339,7 +396,7 @@ export function createApp(opts: AppOptions) {
   if (opts.runsDir) {
     const runsDir = resolve(opts.runsDir);
     const SEG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-    const QA_FILES = new Set(["desktop.png", "mobile.png", "qa-report.json"]);
+    const QA_FILES = new Set(["desktop.png", "mobile.png", "qa-report.json", "dom.txt", "review.json", "review.raw.txt"]);
     app.get("/demos/:slug/:buildId/*", (c) => {
       const { slug, buildId } = c.req.param();
       if (!SEG.test(slug) || !SEG.test(buildId)) return c.text("Demo not found", 404);

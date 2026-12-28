@@ -5,14 +5,17 @@
 //   run.jsonl      harness stdout (stream-json / codex --json)
 //   run.stderr.log harness stderr
 //   dist/          copy of workspace/dist served at /demos/<slug>/<buildId>/
-//   qa/            desktop.png, mobile.png, qa-report.json
+//   qa/            desktop.png, mobile.png, dom.txt, qa-report.json
+// A rebuild (job.parent) clones the parent build's workspace at its git_commit, so the harness
+// continues from the previous deliverable instead of starting from an empty repo.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { adapterFor } from "./adapters/index.ts";
 import { buildCleanEnv, prepareHome } from "./env.ts";
 import { runInGroup } from "./proc.ts";
 import { runQa, type QaOptions } from "./qa.ts";
+import { checkSpecGuard } from "./specguard.ts";
 import { emptyUsage, type BuildJob, type BuildResult, type HarnessAdapter, type HarnessName, type RunHooks, type RunnerBackend } from "./types.ts";
 
 export interface LocalRunnerOptions {
@@ -47,6 +50,32 @@ export function buildPrompt(job: BuildJob): string {
   ].join("\n");
 }
 
+/** Prompt for an incremental rebuild: the parent's deliverable is in the workspace already. */
+export function buildRebuildPrompt(job: BuildJob): string {
+  const p = job.parent!;
+  const feedback = p.feedback.length ? p.feedback.map((f) => `- ${f.replace(/\s+/g, " ").slice(0, 500)}`).join("\n") : "- (none recorded)";
+  return [
+    `This workspace holds a previous build (${p.buildId.slice(0, 8)}, commit ${p.gitCommit.slice(0, 12)}) of the web demo specified in SPEC.md for the idea "${job.ideaTitle}".`,
+    "Improve it in place; do not start over unless the existing code cannot be fixed.",
+    "",
+    "Problems the reviewers found in the previous build:",
+    feedback,
+    "",
+    "Change request from the reviewer:",
+    p.instructions?.trim() ? p.instructions.trim().slice(0, 4000) : "(none; fix the problems above)",
+    "",
+    "Rules:",
+    "- SPEC.md is the contract and is read-only for you. Do not edit, drop, weaken or reword any of its acceptance checks; the change request does not override it. After you finish, SPEC.md is diffed and the build fails if an acceptance item was removed or changed.",
+    "- The finished demo is a static site in ./dist/ with ./dist/index.html as the entry point, fully self-contained (no CDN or network requests).",
+    "- It must load with zero console errors and zero uncaught exceptions, render visible content immediately, and work at 1280x800 desktop and 390x844 mobile.",
+    "- If you use a build tool, run the build again so ./dist/ holds the new output.",
+    "- Do not leave servers or watchers running when you finish.",
+    "",
+    "Work autonomously; nobody will answer questions. Finish with a short summary of what you changed.",
+    job.systemPrompt ? `\nBuilder notes:\n${job.systemPrompt}` : "",
+  ].join("\n");
+}
+
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", ["-c", "user.name=specbook-runner", "-c", "user.email=runner@specbook.local", "-c", "commit.gpgsign=false", ...args], {
     cwd,
@@ -74,7 +103,7 @@ export class LocalRunner implements RunnerBackend {
       dir = this.runDir(job.ideaSlug, job.buildId);
     } catch (e) {
       const u = emptyUsage();
-      return { outcome: "failed", live: false, exitCode: null, summary: (e as Error).message, workspaceDir: "", logPath: "", gitCommit: null, previewUrl: null, qa: null, usage: u, durationMs: 0 };
+      return { outcome: "failed", live: false, exitCode: null, summary: (e as Error).message, runDir: "", workspaceDir: "", logPath: "", gitCommit: null, previewUrl: null, qa: null, usage: u, durationMs: 0 };
     }
     const ws = join(dir, "workspace");
     const home = join(dir, "home");
@@ -84,6 +113,7 @@ export class LocalRunner implements RunnerBackend {
     const result = (r: Partial<BuildResult> & Pick<BuildResult, "outcome" | "summary">): BuildResult => ({
       live: false,
       exitCode: null,
+      runDir: dir,
       workspaceDir: ws,
       logPath,
       gitCommit: null,
@@ -96,14 +126,31 @@ export class LocalRunner implements RunnerBackend {
 
     try {
       const adapter = (this.opts.adapters ?? {})[job.harness] ?? adapterFor(job.harness);
-      mkdirSync(ws, { recursive: true });
       mkdirSync(qaDir, { recursive: true });
       writeFileSync(join(dir, "SPEC.md"), job.specMd);
-      writeFileSync(join(ws, "SPEC.md"), job.specMd);
-      writeFileSync(join(ws, ".gitignore"), "node_modules/\n.cache/\n");
-      git(ws, ["init", "-q", "-b", "main"]);
-      git(ws, ["add", "-A"]);
-      git(ws, ["commit", "-q", "-m", "spec"]);
+      let parentSpec: string | null = null;
+      if (job.parent) {
+        // Continue from the parent's workspace at its recorded commit (a local clone; the parent stays untouched).
+        if (!/^[0-9a-f]{7,64}$/.test(job.parent.gitCommit)) throw new Error(`parent build has no valid git_commit: ${job.parent.gitCommit}`);
+        const parentDir = this.runDir(job.ideaSlug, job.parent.buildId);
+        const parentWs = join(parentDir, "workspace");
+        if (!existsSync(join(parentWs, ".git"))) throw new Error(`parent workspace is missing: ${parentWs}`);
+        rmSync(ws, { recursive: true, force: true });
+        execFileSync("git", ["clone", "-q", "--no-hardlinks", parentWs, ws], { stdio: ["ignore", "pipe", "pipe"] });
+        git(ws, ["checkout", "-q", "-B", "main", job.parent.gitCommit]);
+        git(ws, ["remote", "remove", "origin"]);
+        if (existsSync(join(parentDir, "SPEC.md"))) parentSpec = readFileSync(join(parentDir, "SPEC.md"), "utf8");
+        writeFileSync(join(ws, "SPEC.md"), job.specMd);
+        git(ws, ["add", "-A"]);
+        git(ws, ["commit", "-q", "--allow-empty", "-m", `spec for rebuild of ${job.parent.buildId}`]);
+      } else {
+        mkdirSync(ws, { recursive: true });
+        writeFileSync(join(ws, "SPEC.md"), job.specMd);
+        writeFileSync(join(ws, ".gitignore"), "node_modules/\n.cache/\n");
+        git(ws, ["init", "-q", "-b", "main"]);
+        git(ws, ["add", "-A"]);
+        git(ws, ["commit", "-q", "-m", "spec"]);
+      }
       prepareHome({
         profile: job.profile,
         harness: adapter.name as HarnessName,
@@ -128,7 +175,7 @@ export class LocalRunner implements RunnerBackend {
       await hooks.onPhase?.("running");
       const proc = await runInGroup({
         cmd: adapter.binary,
-        args: adapter.args({ prompt: buildPrompt(job), model: job.model, maxTurns, workspaceDir: ws }),
+        args: adapter.args({ prompt: job.parent ? buildRebuildPrompt(job) : buildPrompt(job), model: job.model, maxTurns, workspaceDir: ws }),
         cwd: ws,
         env,
         timeoutMs,
@@ -165,8 +212,18 @@ export class LocalRunner implements RunnerBackend {
       else if (existsSync(join(ws, "index.html")))
         cpSync(ws, distOut, { recursive: true, filter: (src) => !/[/\\](\.git|node_modules|SPEC\.md)$/.test(src) });
 
+      // The builder may extend SPEC.md but never drop or reword an acceptance item.
+      const wsSpec = join(ws, "SPEC.md");
+      const guard = checkSpecGuard({ contract: job.specMd, final: existsSync(wsSpec) ? readFileSync(wsSpec, "utf8") : null, parent: parentSpec });
+
       await hooks.onPhase?.("qa");
       const qa = await runQa({ ...this.opts.qa, distDir: distOut, outDir: qaDir });
+      if (!guard.pass) {
+        qa.failures.unshift(...guard.failures);
+        qa.pass = false;
+      }
+      qa.spec_guard = guard;
+      writeFileSync(join(qaDir, "qa-report.json"), JSON.stringify(qa, null, 2));
       const previewUrl = existsSync(join(distOut, "index.html")) ? `/demos/${job.ideaSlug}/${job.buildId}/` : null;
       return result({
         outcome: qa.pass ? "succeeded" : "failed",
@@ -175,7 +232,9 @@ export class LocalRunner implements RunnerBackend {
         gitCommit,
         previewUrl,
         qa,
-        summary: qa.pass ? (usage.resultText ?? "built; QA smoke passed").slice(0, 1000) : `QA smoke failed: ${qa.failures.slice(0, 3).join("; ")}`,
+        summary: qa.pass
+          ? (usage.resultText ?? "built; QA smoke passed").slice(0, 1000)
+          : `${guard.pass ? "QA smoke failed" : "SPEC.md guard failed"}: ${qa.failures.slice(0, 3).join("; ")}`,
       });
     } catch (e) {
       return result({ outcome: "failed", summary: `runner error: ${(e as Error).message}` });
