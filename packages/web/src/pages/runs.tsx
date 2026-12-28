@@ -1,18 +1,9 @@
 import { useEffect } from "react";
 import { Link } from "react-router";
-import { ErrorNote, Pill, RunStatus } from "../components.tsx";
-import { ETHO_URL, type Build, type Run } from "../lib/api.ts";
+import { ErrorNote, EthoLink, Pill, QaBadge, RunStatus } from "../components.tsx";
+import { type Build, type Run } from "../lib/api.ts";
 import { cost, duration, timeAgo } from "../lib/format.ts";
 import { useApi } from "../lib/hooks.ts";
-
-function EthoLink({ id }: { id: string | null }) {
-  if (!id) return <span className="muted">—</span>;
-  return (
-    <a className="text-indigo-600 underline dark:text-indigo-400" href={`${ETHO_URL}/s/${id}`} target="_blank" rel="noreferrer">
-      etho
-    </a>
-  );
-}
 
 const th = "px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400";
 const td = "px-3 py-2 align-top whitespace-nowrap";
@@ -42,16 +33,18 @@ export function RunsPage() {
                 <th className={th}>Harness</th>
                 <th className={th}>Profile</th>
                 <th className={th}>QA</th>
+                <th className={th}>Turns</th>
                 <th className={th}>Duration</th>
                 <th className={th}>Cost</th>
                 <th className={th}>Trace</th>
+                <th className={th}>Demo</th>
                 <th className={th}>Created</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {builds.data?.length === 0 && (
                 <tr>
-                  <td className={`${td} muted`} colSpan={10}>
+                  <td className={`${td} muted`} colSpan={12}>
                     No builds yet.
                   </td>
                 </tr>
@@ -71,11 +64,23 @@ export function RunsPage() {
                   <td className={td}>
                     <Pill>{b.profile}</Pill>
                   </td>
-                  <td className={td}>{b.qa_pass === null ? "—" : b.qa_pass ? "pass" : "fail"}</td>
+                  <td className={td}>
+                    <QaBadge pass={b.qa_pass} />
+                  </td>
+                  <td className={td}>{b.turns ?? "—"}</td>
                   <td className={td}>{duration(b.duration_ms)}</td>
                   <td className={td}>{cost(b.cost_usd)}</td>
                   <td className={td}>
                     <EthoLink id={b.etho_session_id} />
+                  </td>
+                  <td className={td}>
+                    {b.preview_url && b.status === "live" ? (
+                      <a className="text-indigo-600 underline dark:text-indigo-400" href={b.preview_url} target="_blank" rel="noreferrer">
+                        Open ↗
+                      </a>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
                   </td>
                   <td className={`${td} muted`}>{timeAgo(b.created_at)}</td>
                 </tr>

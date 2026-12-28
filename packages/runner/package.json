@@ -4,5 +4,7 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
-  "description": "Placeholder for the M2 build runner (specbook-002)"
+  "description": "Specbook build runner: isolated harness runs, deterministic QA smoke, audit metadata",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "playwright": "^1.64.1" }
 }

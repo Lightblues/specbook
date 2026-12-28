@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
-import { ErrorNote, Markdown, Pill, RunStatus, StatusBadge } from "../components.tsx";
-import { api, ETHO_URL, type Agent, type Comment, type IdeaDetail, type Meta } from "../lib/api.ts";
+import { ErrorNote, Markdown, Pill, QaBadge, RunStatus, StatusBadge } from "../components.tsx";
+import { ACTIVE_BUILD, api, ETHO_URL, type Agent, type Build, type Comment, type IdeaDetail, type Meta, type QaReport } from "../lib/api.ts";
 import { cost, duration, timeAgo } from "../lib/format.ts";
 import { useApi } from "../lib/hooks.ts";
 
@@ -270,6 +270,14 @@ function BuildsPanel({ idea, meta, onChange }: { idea: IdeaDetail; meta: Meta | 
   const [form, setForm] = useState({ model: "claude-opus-5.5", harness: "claude", profile: "vanilla" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const active = idea.builds.some((b) => ACTIVE_BUILD.includes(b.status));
+
+  // Poll while a build is queued, running or in QA.
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(onChange, 4000);
+    return () => clearInterval(t);
+  }, [active, onChange]);
 
   const queue = async () => {
     setBusy(true);
@@ -282,6 +290,16 @@ function BuildsPanel({ idea, meta, onChange }: { idea: IdeaDetail; meta: Meta | 
     } finally {
       setBusy(false);
     }
+  };
+
+  const cancel = async (id: string) => {
+    try {
+      await api(`/api/builds/${id}/cancel`, { method: "POST" });
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    onChange();
   };
 
   return (
@@ -316,42 +334,108 @@ function BuildsPanel({ idea, meta, onChange }: { idea: IdeaDetail; meta: Meta | 
           </div>
         </div>
         <button className="btn btn-primary w-full" disabled={busy || !form.model.trim()} onClick={() => void queue()}>
-          Queue Build
+          {meta?.runner ? "Build Demo" : "Queue Build"}
         </button>
+        {meta && !meta.runner && <p className="muted text-xs">No runner configured: builds are queued but not executed.</p>}
         <ErrorNote error={error} />
       </div>
       <ul className="mt-4 space-y-2">
         {idea.builds.length === 0 && <li className="muted text-sm">No builds yet.</li>}
         {idea.builds.map((b) => (
-          <li key={b.id} className="rounded-lg border border-zinc-200 p-2.5 text-sm dark:border-zinc-800">
-            <div className="flex items-center gap-2">
-              <RunStatus status={b.status} />
-              <span className="muted ml-auto text-xs">{timeAgo(b.created_at)}</span>
-            </div>
-            <div className="mt-1 flex flex-wrap gap-1">
-              <Pill>{b.model}</Pill>
-              <Pill>{b.harness}</Pill>
-              <Pill>{b.profile}</Pill>
-              {b.qa_pass !== null && <Pill>QA {b.qa_pass ? "pass" : "fail"}</Pill>}
-            </div>
-            <div className="muted mt-1 flex flex-wrap gap-3 text-xs">
-              <span>{duration(b.duration_ms)}</span>
-              <span>{cost(b.cost_usd)}</span>
-              {b.preview_url && (
-                <a className="text-indigo-600 underline dark:text-indigo-400" href={b.preview_url} target="_blank" rel="noreferrer">
-                  Preview
-                </a>
-              )}
-              {b.etho_session_id && (
-                <a className="text-indigo-600 underline dark:text-indigo-400" href={`${ETHO_URL}/s/${b.etho_session_id}`} target="_blank" rel="noreferrer">
-                  etho
-                </a>
-              )}
-            </div>
-          </li>
+          <BuildItem key={b.id} build={b} slug={idea.slug} onCancel={() => void cancel(b.id)} />
         ))}
       </ul>
     </section>
+  );
+}
+
+function BuildItem({ build: b, slug, onCancel }: { build: Build; slug: string; onCancel: () => void }) {
+  const [open, setOpen] = useState(false);
+  const running = ACTIVE_BUILD.includes(b.status);
+  const report = b.qa_report_json;
+  return (
+    <li className="rounded-lg border border-zinc-200 p-2.5 text-sm dark:border-zinc-800">
+      <div className="flex items-center gap-2">
+        <RunStatus status={b.status} />
+        {running && <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-sky-500" aria-hidden />}
+        <QaBadge pass={b.qa_pass} />
+        <span className="muted ml-auto text-xs">{timeAgo(b.created_at)}</span>
+      </div>
+      <div className="mt-1 flex flex-wrap gap-1">
+        <Pill>{b.model}</Pill>
+        <Pill>{b.harness}</Pill>
+        <Pill>{b.profile}</Pill>
+      </div>
+      <div className="muted mt-1 flex flex-wrap gap-3 text-xs">
+        <span>{b.turns ?? "—"} turns</span>
+        <span>{duration(b.duration_ms)}</span>
+        <span>{cost(b.cost_usd)}</span>
+        {b.git_commit && <span title={b.git_commit}>{b.git_commit.slice(0, 7)}</span>}
+        {b.etho_session_id && (
+          <a className="text-indigo-600 underline dark:text-indigo-400" href={`${ETHO_URL}/s/${b.etho_session_id}`} target="_blank" rel="noreferrer">
+            etho
+          </a>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {b.preview_url && b.status === "live" && (
+          <a className="btn btn-primary px-2.5 py-1 text-xs" href={b.preview_url} target="_blank" rel="noreferrer">
+            Open Demo ↗
+          </a>
+        )}
+        {b.preview_url && b.status !== "live" && !running && (
+          <a className="btn px-2.5 py-1 text-xs" href={b.preview_url} target="_blank" rel="noreferrer">
+            Open Failed Demo ↗
+          </a>
+        )}
+        {running && (
+          <button className="btn px-2.5 py-1 text-xs" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+        {report && (
+          <button className="btn px-2.5 py-1 text-xs" onClick={() => setOpen(!open)} aria-expanded={open}>
+            {open ? "Hide QA Report" : "QA Report"}
+          </button>
+        )}
+      </div>
+      {open && report && <QaDetails base={`/demos/${slug}/${b.id}/__qa/`} report={report} />}
+    </li>
+  );
+}
+
+function QaDetails({ base, report }: { base: string; report: QaReport }) {
+  return (
+    <div className="mt-2 space-y-2 text-xs">
+      {report.failures.length > 0 ? (
+        <ul className="list-disc space-y-0.5 pl-4 text-rose-700 dark:text-rose-300">
+          {report.failures.map((f, i) => (
+            <li key={i} className="break-words">
+              {f}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-emerald-700 dark:text-emerald-300">All deterministic checks passed.</p>
+      )}
+      {(report.viewports ?? []).map((v) => (
+        <div key={v.name} className="space-y-1">
+          <div className="muted">
+            {v.name} {v.width}×{v.height} · HTTP {v.status ?? "—"} · {v.element_count} elements · pixel σ {v.pixel_stddev} · {v.console_errors.length} console errors
+          </div>
+          {v.screenshot && (
+            <a href={`${base}${v.screenshot}`} target="_blank" rel="noreferrer">
+              <img
+                src={`${base}${v.screenshot}`}
+                alt={`${v.name} screenshot`}
+                loading="lazy"
+                className="max-h-48 rounded border border-zinc-200 dark:border-zinc-800"
+              />
+            </a>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 

@@ -42,6 +42,8 @@ export interface Build {
   status: string;
   preview_url: string | null;
   qa_pass: boolean | null;
+  qa_report_json: QaReport | null;
+  git_commit: string | null;
   etho_session_id: string | null;
   turns: number | null;
   tokens: string | null;
@@ -50,6 +52,30 @@ export interface Build {
   created_at: string;
   finished_at: string | null;
 }
+
+export interface QaViewport {
+  name: string;
+  width: number;
+  height: number;
+  status: number | null;
+  text_length: number;
+  element_count: number;
+  pixel_stddev: number;
+  distinct_colors: number;
+  screenshot: string | null;
+  console_errors: string[];
+  page_errors: string[];
+  failed_requests: string[];
+}
+
+export interface QaReport {
+  pass: boolean;
+  failures: string[];
+  viewports?: QaViewport[];
+  checked_at?: string;
+}
+
+export const ACTIVE_BUILD = ["queued", "running", "qa"];
 
 export interface Run {
   id: string;
@@ -100,6 +126,7 @@ export interface Meta {
   profiles: string[];
   llm: boolean;
   sonar: boolean;
+  runner: string | null;
 }
 
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {

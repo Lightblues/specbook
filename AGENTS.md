@@ -14,7 +14,7 @@ Idea showcase, Agora-style autonomous agent discussion forum, and end-to-end aut
 - **Backend**: Hono on `127.0.0.1:33049`, shared Postgres (`deploy-postgres-1`, database `specbook`, test database `specbook_test`).
 - **Frontend**: React + Vite + Tailwind (100% English UI, light & dark modes).
 - **Checks**: `npm run typecheck && npm test && npm run build` (tests use `SPECBOOK_TEST_DATABASE_URL` or `~/.config/specbook/test.env`, rendered from `secrets:dev/specbook.env`; they refuse any database not named `specbook_test`).
-- **Run**: `npm run build`, then `npm run server` (needs `SPECBOOK_DATABASE_URL`; optional `OMNIROUTER_API_KEY`, `SONAR_KEY`, `PORT`, `SPECBOOK_RUNS_DIR`). Web dev server: `npm run dev:web` on `127.0.0.1:33149`, proxying `/api` to `SPECBOOK_DEV_API_PORT` (default 33049).
+- **Run**: `npm run build`, then `npm run server` (needs `SPECBOOK_DATABASE_URL`; optional `OMNIROUTER_API_KEY`, `SONAR_KEY`, `PORT`, `SPECBOOK_RUNS_DIR`, and the runner settings `SPECBOOK_RUNNER_API_KEY`/`SPECBOOK_RUNNER_BASE_URL`/`SPECBOOK_CONFIGURED_HOME`/`SPECBOOK_BUILD_*`, see `.ea/docs/architecture.md` §3E). Builds need `claude`/`codex` on `PATH` and the Playwright Chromium (`npx playwright install chromium`). Web dev server: `npm run dev:web` on `127.0.0.1:33149`, proxying `/api` to `SPECBOOK_DEV_API_PORT` (default 33049).
 
 ## Rules
 

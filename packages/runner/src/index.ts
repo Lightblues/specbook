@@ -1,6 +1,7 @@
-// M2 (specbook-002) wires the LocalRunner here; see .ea/docs/architecture.md section 3.
-export type RunnerProfile = "vanilla" | "configured";
-
-export interface RunnerBackend {
-  readonly name: string;
-}
+export * from "./types.ts";
+export { buildCleanEnv, prepareHome, HOST_ALLOWLIST, CLAUDE_MODEL_ALIASES } from "./env.ts";
+export { ADAPTERS, adapterFor } from "./adapters/index.ts";
+export { runQa, VIEWPORTS } from "./qa.ts";
+export { runInGroup, killGroup, groupAlive } from "./proc.ts";
+export { LocalRunner, buildPrompt, type LocalRunnerOptions } from "./local.ts";
+export { safeJoin, serveDir } from "./static.ts";

@@ -1,8 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
+import { safeJoin } from "@specbook/runner";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { debate, scoutCapture, type AgoraDeps } from "./agora.ts";
+import type { BuildExecutor } from "./executor.ts";
 import {
   addComment,
   addFeedback,
@@ -23,11 +25,33 @@ import {
   updateAgent,
   updateIdea,
 } from "./store.ts";
-import { HttpError } from "./util.ts";
+import { HttpError, UUID_RE } from "./util.ts";
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".wasm": "application/wasm",
+  ".txt": "text/plain; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+};
 
 export interface AppOptions extends AgoraDeps {
   webDist?: string;
   runsDir?: string;
+  /** Executes builds; without one, builds are only queued (M1 behaviour). */
+  executor?: BuildExecutor | null;
 }
 
 // ---------- input validation (small, explicit; no schema library) ----------
@@ -120,6 +144,7 @@ export function createApp(opts: AppOptions) {
       harnesses: HARNESSES,
       profiles: PROFILES,
       llm: Boolean(opts.llm),
+      runner: opts.executor ? opts.executor.runnerName : null,
       sonar: Boolean(opts.sonar),
     }),
   );
@@ -197,7 +222,7 @@ export function createApp(opts: AppOptions) {
     return c.json(fb, 201);
   });
 
-  // Builds (M1 queues records only; the M2 runner executes them)
+  // Builds: queued, then executed by the in-process executor (unless run: false or no executor)
   app.get("/api/builds", async (c) => {
     const q = c.req.query();
     return c.json(await listBuilds(db, { idea: q.idea || undefined, status: q.status || undefined, limit: intParam(q.limit) }));
@@ -212,7 +237,30 @@ export function createApp(opts: AppOptions) {
       harness: oneOf(b, "harness", HARNESSES),
       profile: oneOf(b, "profile", PROFILES),
     });
-    return c.json(build, 201);
+    const run = bool(b, "run") ?? true;
+    if (run && opts.executor) {
+      await db.query(`UPDATE ideas SET status = 'building', updated_at = now() WHERE id = $1 AND status NOT IN ('graduated','archived')`, [idea.id]);
+      opts.executor.enqueue(build.id);
+    }
+    return c.json({ ...build, executing: Boolean(run && opts.executor) }, 201);
+  });
+
+  app.get("/api/builds/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!UUID_RE.test(id)) throw new HttpError(404, `build not found: ${id}`);
+    const { rows } = await db.query(
+      `SELECT b.*, i.slug AS idea_slug, i.title AS idea_title FROM builds b JOIN ideas i ON i.id = b.idea_id WHERE b.id = $1`,
+      [id],
+    );
+    if (!rows[0]) throw new HttpError(404, `build not found: ${id}`);
+    return c.json(rows[0]);
+  });
+
+  app.post("/api/builds/:id/cancel", async (c) => {
+    const id = c.req.param("id");
+    if (!UUID_RE.test(id)) throw new HttpError(404, `build not found: ${id}`);
+    if (!opts.executor) throw new HttpError(503, "no build executor in this server");
+    return c.json(await opts.executor.cancel(id));
   });
 
   app.get("/api/runs", async (c) => {
@@ -286,20 +334,31 @@ export function createApp(opts: AppOptions) {
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 
-  // Static demo previews: /demos/<slug>/<buildId>/* from SPECBOOK_RUNS_DIR/<slug>/<buildId>/dist/
+  // Static demo previews: /demos/<slug>/<buildId>/* from <runsDir>/<slug>/<buildId>/dist/, and QA
+  // artifacts at /demos/<slug>/<buildId>/__qa/<desktop.png|mobile.png|qa-report.json>.
   if (opts.runsDir) {
     const runsDir = resolve(opts.runsDir);
-    app.use(
-      "/demos/*",
-      serveStatic({
-        root: runsDir,
-        rewriteRequestPath: (p) => {
-          const m = /^\/demos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(p);
-          if (!m) return "/__none__";
-          return `/${m[1]}/${m[2]}/dist${m[3] ?? "/"}`;
-        },
-      }),
-    );
+    const SEG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+    const QA_FILES = new Set(["desktop.png", "mobile.png", "qa-report.json"]);
+    app.get("/demos/:slug/:buildId/*", (c) => {
+      const { slug, buildId } = c.req.param();
+      if (!SEG.test(slug) || !SEG.test(buildId)) return c.text("Demo not found", 404);
+      const rest = c.req.path.slice(`/demos/${slug}/${buildId}`.length) || "/";
+      const base = join(runsDir, slug, buildId);
+      let file: string | null;
+      if (rest.startsWith("/__qa/")) {
+        const name = rest.slice("/__qa/".length);
+        file = QA_FILES.has(name) ? join(base, "qa", name) : null;
+      } else {
+        file = safeJoin(join(base, "dist"), rest);
+        if (file && existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
+      }
+      if (!file || !existsSync(file) || !statSync(file).isFile()) return c.text("Demo not found", 404);
+      return new Response(readFileSync(file), {
+        headers: { "content-type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream", "x-content-type-options": "nosniff" },
+      });
+    });
+    app.get("/demos/:slug/:buildId", (c) => c.redirect(`${c.req.path}/`, 301));
     app.get("/demos/*", (c) => c.text("Demo not found", 404));
   }
 

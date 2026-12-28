@@ -1,6 +1,6 @@
 import { marked } from "marked";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { IdeaStatus } from "./lib/api.ts";
+import { ETHO_URL, type IdeaStatus } from "./lib/api.ts";
 
 const STATUS_STYLE: Record<IdeaStatus, string> = {
   captured: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
@@ -92,4 +92,24 @@ export function useTheme() {
     setDark(next);
   };
   return { dark, toggle };
+}
+
+export function QaBadge({ pass }: { pass: boolean | null }) {
+  if (pass === null || pass === undefined) return <span className="muted text-xs">—</span>;
+  return pass ? (
+    <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+      QA Pass
+    </span>
+  ) : (
+    <span className="inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-800 dark:bg-rose-500/15 dark:text-rose-300">QA Fail</span>
+  );
+}
+
+export function EthoLink({ id }: { id: string | null }) {
+  if (!id) return <span className="muted">—</span>;
+  return (
+    <a className="text-indigo-600 underline dark:text-indigo-400" href={`${ETHO_URL}/s/${id}`} target="_blank" rel="noreferrer">
+      etho
+    </a>
+  );
 }
