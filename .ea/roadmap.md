@@ -10,6 +10,7 @@ Direction: [`.ea/docs/architecture.md`](docs/architecture.md) — close the full
 
 - [x] `specbook-002` (`bd4e646`, review; follow-ups: etho session page for tap-only sessions, real codex build, antigravity/grok adapters): Pluggable Runner (`packages/runner`) running locally on `devcloud_cpu` with clean isolated `HOME`/env profiles (`vanilla` vs `configured`), supporting `claude` / `codex` / `antigravity` / `grok` CLIs via CBI/OmniRoute, explicit timeout/max-turns/crash-safe ledger, static Demo build serving (`/demos/<slug>/<buildId>/`), and `etho` session linkage.
 - [x] `specbook-003` (`c0ead87`, review): cross-model QA gate (layer 2, `gpt-6-astra`, fail closed), incremental rebuilds with lineage, `/rebuild` comment trigger (cap 3/idea), SPEC.md acceptance guard.
+- [x] `specbook-004` (`c7f50b6`, review): PWA shell, gate-assertion auth, demos on separate origin `specbook-demos.easonsi.site`; public at `https://specbook.easonsi.site` (passkey gate).
 - [ ] Next: interactive QA step (script clicks primary controls, screenshots after) so the reviewer can verify click-type acceptance items; etho session links for isolated-HOME builds.
 
 ## M3 · Multi-Model Arena, Graduation & Extensibility (later)
