@@ -5,7 +5,7 @@ Direction (user, 2026-12-28): an **Idea incubator** that accumulates interesting
 ## Now (2026-12-28) · Align before M3
 
 - [ ] Fill ideas: import baton `projects/` and `refs/` as Chinese ideas (`specbook-005`).
-- [ ] Research: kiln, puzzle-jam (ludus) and vibeU mini apps — problems met, core designs, what specbook should borrow (`specbook-006`, `.ea/docs/references.md`).
+- [ ] Research: kiln, puzzle-jam (ludus) and vibeU mini apps — problems met, core designs, what specbook should borrow (`specbook-006`, [`references.md`](docs/references.md): problems to plan for and design options with recommendations).
 - [ ] Re-align the architecture with the user after both (autonomy, debate flow, static-only demos, builder choice, COS).
 
 ## M1 · Core Hub & Agora Loop (done, awaiting user UI acceptance)
