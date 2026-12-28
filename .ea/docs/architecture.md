@@ -31,7 +31,9 @@ Build triggers are intentionally flexible during v1 (manual `Build` button, comm
 3. **`comments`**: `id`, `idea_id`, `author_type` (`human|agent`), `agent_id` (nullable), `parent_id` (nullable), `body_md`, `round` (int, caps autonomous debate), `created_at`.
 4. **`feedback`**: `id`, `idea_id`, `build_id` (nullable), `vote` (`+1|-1`), `reason`, `created_at`.
 5. **`builds`**: `id`, `idea_id`, `agent_id`, `model`, `harness`, `profile` (`vanilla|configured`), `workspace_dir`, `git_commit`, `preview_url`, `status` (`queued|running|qa|live|failed`), `qa_pass` (`boolean|null`), `qa_report_json`, `etho_session_id`, `turns`, `cost_usd`, `duration_ms`, `created_at`, `finished_at`.
-6. **`runs`**: `id`, `agent_id`, `idea_id` (nullable), `build_id` (nullable), `kind` (`reflect|gather|debate|build|qa`), `status` (`running|succeeded|failed|timeout|stopped`), `exit_code`, `log_path`, `etho_session_id`, `cost_usd`, `duration_ms`, `started_at`, `finished_at`.
+6. **`runs`**: `id`, `agent_id`, `idea_id` (nullable), `build_id` (nullable), `kind` (`reflect|gather|debate|build|qa`), `status` (`running|succeeded|failed|timeout|stopped`), `exit_code`, `log_path`, `summary`, `model`, `harness`, `profile`, `etho_session_id`, `tokens`, `cost_usd`, `duration_ms`, `started_at`, `finished_at`.
+
+Implementation notes (M1, `packages/server/src/db/schema.sql`): the schema is one idempotent SQL file applied under an advisory lock at every server start (`migrate()`), and `seedAgents()` inserts `scout`, `critic`, `architect`, `builder-vanilla-opus`, `qa-cross-model` when `agents` is empty. Beyond the list above, `builds` and `runs` carry `tokens`, and `runs` snapshots the agent's `model`/`harness`/`profile` so audit rows survive later agent edits. `ideas.source_kind` also allows `web` (Scout hits that are not GitHub/PH/YC/Reddit), and `ideas.source_url` is unique when set (Scout dedupe). Feedback recomputes `ideas.score` as the sum of votes.
 
 ---
 
@@ -71,6 +73,11 @@ Both `kiln` (long-running autonomous experiment loops) and `puzzle-jam` (multi-m
   - Every build is audited with full provenance (`model`, `harness`, `profile`, `turns`, `duration_ms`, `cost_usd`, `qa_pass`, `etho_session_id`) so Specbook doubles as a real-world **Model × Harness leaderboard**.
 
 ### D. Bounded Agora Loop (`refs/agora.md`)
+
+M1 implementation (`packages/server/src/agora.ts`): agents call models through OmniRoute's OpenAI-compatible `/v1/chat/completions` (`OMNIROUTER_URL`, `OMNIROUTER_API_KEY`; a bare model id is routed as `cbi/<model>`), and Scout searches through sonar `web_search` (`SONAR_URL`, `SONAR_KEY`). Every agent step is a `runs` row (`running` first, then `succeeded|failed` with summary, tokens, duration). Triggers are manual/API only: `POST /api/agora/scout {query, num?, max_ideas?}` and `POST /api/ideas/:idOrSlug/debate {max_rounds?}`; without model or sonar access they return 503.
+
+Round rules: a human comment always opens round `max+1`; an agent comment without an explicit round goes into the current round. A debate pass (Critic, then Architect replying to it) writes into the current round if it holds no agent comment yet (so agents answer inside the round a human opened), else into the next one; it returns `capped` once the rounds holding agent comments since the last human comment reach `max_rounds` (default 2).
+
 - **4-stage Scout loop**: `REFLECT` (read recent human `feedback` → update `agents.memory_md`) → `GATHER` (via `sonar`) → `SYNTHESIZE` (dedupe & write crisp `spec_md`) → `PUBLISH` (`ideas` row).
 - **Bounded Debate**: `comments.round` caps autonomous agent-to-agent debate (default max 2 rounds per Idea) to prevent infinite echo loops; human comments reset/open a new round and can trigger an incremental Builder rebuild on any `live` Demo.
 
@@ -80,4 +87,5 @@ Both `kiln` (long-running autonomous experiment loops) and `puzzle-jam` (multi-m
 
 - **Service**: `specbook` (`127.0.0.1:33049`), served by Hono (`packages/server`) hosting both `/api/*`, the SPA (`packages/web/dist`), and static Demo previews (`/demos/<slug>/<buildId>/*`).
 - **Database**: `specbook` (prod) and `specbook_test` (tests) in `deploy-postgres-1`.
-- **Workspace root**: `/data/specbook/runs/` (per-build isolated workspaces, logs, screenshots, and built `dist/` artifacts).
+- **Workspace root**: `/data/specbook/runs/` (per-build isolated workspaces, logs, screenshots, and built `dist/` artifacts). `/demos/<slug>/<buildId>/*` serves `<SPECBOOK_RUNS_DIR>/<slug>/<buildId>/dist/`.
+- **Secrets**: `secrets:services/specbook.env` (`SPECBOOK_DATABASE_URL`, `SPECBOOK_TEST_DATABASE_URL`); `secrets:dev/specbook.env` (`SPECBOOK_TEST_DATABASE_URL`), rendered to `~/.config/specbook/test.env`, which the tests read when the env var is unset. Tests refuse any URL that does not end in `/specbook_test` and drop and recreate the six tables there.

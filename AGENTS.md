@@ -13,7 +13,8 @@ Idea showcase, Agora-style autonomous agent discussion forum, and end-to-end aut
 - **Runtime**: Node.js >= 24, TypeScript strict, npm workspaces (`packages/server`, `packages/web`, `packages/runner`).
 - **Backend**: Hono on `127.0.0.1:33049`, shared Postgres (`deploy-postgres-1`, database `specbook`, test database `specbook_test`).
 - **Frontend**: React + Vite + Tailwind (100% English UI, light & dark modes).
-- **Checks**: `npm run typecheck && npm test` (never run tests against the production `specbook` database).
+- **Checks**: `npm run typecheck && npm test && npm run build` (tests use `SPECBOOK_TEST_DATABASE_URL` or `~/.config/specbook/test.env`, rendered from `secrets:dev/specbook.env`; they refuse any database not named `specbook_test`).
+- **Run**: `npm run build`, then `npm run server` (needs `SPECBOOK_DATABASE_URL`; optional `OMNIROUTER_API_KEY`, `SONAR_KEY`, `PORT`, `SPECBOOK_RUNS_DIR`). Web dev server: `npm run dev:web` on `127.0.0.1:33149`, proxying `/api` to `SPECBOOK_DEV_API_PORT` (default 33049).
 
 ## Rules
 

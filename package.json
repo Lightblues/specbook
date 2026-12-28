@@ -1,0 +1,21 @@
+{
+  "name": "specbook",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Idea showcase, Agora-style agent forum, and automated Demo builder / Model x Harness probe",
+  "engines": { "node": ">=24" },
+  "workspaces": ["packages/server", "packages/web", "packages/runner"],
+  "scripts": {
+    "server": "node packages/server/src/main.ts",
+    "dev:web": "npm --workspace @specbook/web run dev",
+    "migrate": "node packages/server/src/db/cli.ts",
+    "typecheck": "tsc -p tsconfig.json && npm --workspace @specbook/web run typecheck",
+    "test": "node --test --test-concurrency=1 \"packages/*/test/*.test.ts\"",
+    "build": "npm --workspace @specbook/web run build"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "~5.9.3"
+  }
+}

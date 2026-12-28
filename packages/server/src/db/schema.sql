@@ -1,0 +1,108 @@
+-- Specbook v1 schema. Idempotent: safe to run on every server start.
+CREATE TABLE IF NOT EXISTS ideas (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug        text NOT NULL UNIQUE,
+  title       text NOT NULL,
+  summary     text NOT NULL DEFAULT '',
+  source_url  text,
+  source_kind text NOT NULL DEFAULT 'human'
+              CHECK (source_kind IN ('human','github','ph','yc','reddit','intake','web')),
+  spec_md     text NOT NULL DEFAULT '',
+  status      text NOT NULL DEFAULT 'captured'
+              CHECK (status IN ('captured','debating','shortlisted','building','live','graduated','archived')),
+  score       integer NOT NULL DEFAULT 0,
+  tags        text[] NOT NULL DEFAULT '{}',
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ideas_status_idx ON ideas (status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS ideas_source_kind_idx ON ideas (source_kind);
+CREATE UNIQUE INDEX IF NOT EXISTS ideas_source_url_uniq ON ideas (source_url) WHERE source_url IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS agents (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug          text NOT NULL UNIQUE,
+  name          text NOT NULL,
+  role          text NOT NULL CHECK (role IN ('scout','critic','architect','builder','qa')),
+  system_prompt text NOT NULL DEFAULT '',
+  memory_md     text NOT NULL DEFAULT '',
+  model         text NOT NULL DEFAULT '',
+  harness       text NOT NULL DEFAULT 'script'
+                CHECK (harness IN ('claude','codex','antigravity','grok','script')),
+  profile       text NOT NULL DEFAULT 'vanilla' CHECK (profile IN ('vanilla','configured')),
+  enabled       boolean NOT NULL DEFAULT true,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agents_role_idx ON agents (role);
+
+CREATE TABLE IF NOT EXISTS comments (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  idea_id     uuid NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+  author_type text NOT NULL CHECK (author_type IN ('human','agent')),
+  agent_id    uuid REFERENCES agents(id) ON DELETE SET NULL,
+  parent_id   uuid REFERENCES comments(id) ON DELETE SET NULL,
+  body_md     text NOT NULL,
+  round       integer NOT NULL CHECK (round >= 1),
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  CHECK (author_type = 'agent' OR agent_id IS NULL)
+);
+CREATE INDEX IF NOT EXISTS comments_idea_idx ON comments (idea_id, created_at);
+
+CREATE TABLE IF NOT EXISTS builds (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  idea_id         uuid NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+  agent_id        uuid REFERENCES agents(id) ON DELETE SET NULL,
+  model           text NOT NULL,
+  harness         text NOT NULL CHECK (harness IN ('claude','codex','antigravity','grok','script')),
+  profile         text NOT NULL CHECK (profile IN ('vanilla','configured')),
+  workspace_dir   text,
+  git_commit      text,
+  preview_url     text,
+  status          text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','qa','live','failed')),
+  qa_pass         boolean,
+  qa_report_json  jsonb,
+  etho_session_id text,
+  turns           integer,
+  tokens          bigint,
+  cost_usd        numeric(12,4),
+  duration_ms     bigint,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  finished_at     timestamptz
+);
+CREATE INDEX IF NOT EXISTS builds_idea_idx ON builds (idea_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS builds_status_idx ON builds (status);
+
+CREATE TABLE IF NOT EXISTS feedback (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  idea_id    uuid NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+  build_id   uuid REFERENCES builds(id) ON DELETE SET NULL,
+  vote       smallint NOT NULL CHECK (vote IN (1,-1)),
+  reason     text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS feedback_idea_idx ON feedback (idea_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS runs (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  agent_id        uuid REFERENCES agents(id) ON DELETE SET NULL,
+  idea_id         uuid REFERENCES ideas(id) ON DELETE SET NULL,
+  build_id        uuid REFERENCES builds(id) ON DELETE SET NULL,
+  kind            text NOT NULL CHECK (kind IN ('reflect','gather','debate','build','qa')),
+  status          text NOT NULL DEFAULT 'running'
+                  CHECK (status IN ('running','succeeded','failed','timeout','stopped')),
+  exit_code       integer,
+  log_path        text,
+  summary         text,
+  model           text,
+  harness         text,
+  profile         text,
+  etho_session_id text,
+  tokens          bigint,
+  cost_usd        numeric(12,4),
+  duration_ms     bigint,
+  started_at      timestamptz NOT NULL DEFAULT now(),
+  finished_at     timestamptz
+);
+CREATE INDEX IF NOT EXISTS runs_started_idx ON runs (started_at DESC);
+CREATE INDEX IF NOT EXISTS runs_idea_idx ON runs (idea_id);

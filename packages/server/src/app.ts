@@ -1,0 +1,315 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono, type Context } from "hono";
+import { debate, scoutCapture, type AgoraDeps } from "./agora.ts";
+import {
+  addComment,
+  addFeedback,
+  createAgent,
+  createIdea,
+  findIdea,
+  HARNESSES,
+  IDEA_STATUSES,
+  ideaDetail,
+  listAgents,
+  listBuilds,
+  listIdeas,
+  listRuns,
+  PROFILES,
+  queueBuild,
+  ROLES,
+  SOURCE_KINDS,
+  updateAgent,
+  updateIdea,
+} from "./store.ts";
+import { HttpError } from "./util.ts";
+
+export interface AppOptions extends AgoraDeps {
+  webDist?: string;
+  runsDir?: string;
+}
+
+// ---------- input validation (small, explicit; no schema library) ----------
+
+type Body = Record<string, unknown>;
+
+async function body(c: Context): Promise<Body> {
+  try {
+    const b = await c.req.json();
+    if (b && typeof b === "object" && !Array.isArray(b)) return b as Body;
+  } catch {
+    // fall through
+  }
+  throw new HttpError(400, "request body must be a JSON object");
+}
+
+function str(b: Body, key: string, opts: { required?: boolean; max?: number } = {}): string | undefined {
+  const v = b[key];
+  if (v === undefined || v === null) {
+    if (opts.required) throw new HttpError(400, `${key} is required`);
+    return undefined;
+  }
+  if (typeof v !== "string") throw new HttpError(400, `${key} must be a string`);
+  if (opts.required && !v.trim()) throw new HttpError(400, `${key} must not be empty`);
+  if (opts.max && v.length > opts.max) throw new HttpError(400, `${key} is longer than ${opts.max} characters`);
+  return v;
+}
+
+function oneOf<T extends string>(b: Body, key: string, allowed: readonly T[], required = false): T | undefined {
+  const v = str(b, key, { required });
+  if (v === undefined) return undefined;
+  if (!allowed.includes(v as T)) throw new HttpError(400, `${key} must be one of ${allowed.join(", ")}`);
+  return v as T;
+}
+
+function tags(b: Body): string[] | undefined {
+  const v = b.tags;
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || !v.every((t) => typeof t === "string")) throw new HttpError(400, "tags must be an array of strings");
+  return v.map((t) => t.trim()).filter(Boolean).slice(0, 20);
+}
+
+function bool(b: Body, key: string): boolean | undefined {
+  const v = b[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== "boolean") throw new HttpError(400, `${key} must be a boolean`);
+  return v;
+}
+
+function intParam(v: string | undefined): number | undefined {
+  if (v === undefined) return undefined;
+  const n = Number.parseInt(v, 10);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function url(b: Body, key: string): string | null | undefined {
+  const v = b[key];
+  if (v === null || v === "") return null;
+  const s = str(b, key, { max: 2000 });
+  if (s !== undefined && !/^https?:\/\//i.test(s)) throw new HttpError(400, `${key} must be an http(s) URL`);
+  return s;
+}
+
+// ---------- app ----------
+
+export function createApp(opts: AppOptions) {
+  const { db } = opts;
+  const app = new Hono();
+
+  app.onError((err, c) => {
+    if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
+    console.error(err);
+    return c.json({ error: "internal error" }, 500);
+  });
+
+  app.get("/health", async (c) => {
+    try {
+      await db.query("SELECT 1");
+      return c.json({ ok: true, db: "ok" });
+    } catch {
+      return c.json({ ok: false, db: "down" }, 503);
+    }
+  });
+
+  app.get("/api/meta", (c) =>
+    c.json({
+      statuses: IDEA_STATUSES,
+      source_kinds: SOURCE_KINDS,
+      roles: ROLES,
+      harnesses: HARNESSES,
+      profiles: PROFILES,
+      llm: Boolean(opts.llm),
+      sonar: Boolean(opts.sonar),
+    }),
+  );
+
+  // Ideas
+  app.get("/api/ideas", async (c) => {
+    const q = c.req.query();
+    return c.json(
+      await listIdeas(db, {
+        status: q.status || undefined,
+        source_kind: q.source_kind || undefined,
+        q: q.q || undefined,
+        limit: intParam(q.limit),
+      }),
+    );
+  });
+
+  app.post("/api/ideas", async (c) => {
+    const b = await body(c);
+    const idea = await createIdea(db, {
+      title: str(b, "title", { required: true, max: 200 })!.trim(),
+      summary: str(b, "summary", { max: 2000 }),
+      source_url: url(b, "source_url"),
+      source_kind: oneOf(b, "source_kind", SOURCE_KINDS),
+      spec_md: str(b, "spec_md", { max: 100_000 }),
+      status: oneOf(b, "status", IDEA_STATUSES),
+      tags: tags(b),
+    });
+    return c.json(idea, 201);
+  });
+
+  app.get("/api/ideas/:idOrSlug", async (c) => c.json(await ideaDetail(db, c.req.param("idOrSlug"))));
+
+  app.patch("/api/ideas/:idOrSlug", async (c) => {
+    const b = await body(c);
+    const title = str(b, "title", { max: 200 });
+    if (title !== undefined && !title.trim()) throw new HttpError(400, "title must not be empty");
+    const idea = await updateIdea(db, c.req.param("idOrSlug"), {
+      title: title?.trim(),
+      summary: str(b, "summary", { max: 2000 }),
+      source_url: url(b, "source_url"),
+      source_kind: oneOf(b, "source_kind", SOURCE_KINDS),
+      spec_md: str(b, "spec_md", { max: 100_000 }),
+      status: oneOf(b, "status", IDEA_STATUSES),
+      tags: tags(b),
+    });
+    return c.json(idea);
+  });
+
+  // Comments
+  app.post("/api/ideas/:idOrSlug/comments", async (c) => {
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    const b = await body(c);
+    const authorType = oneOf(b, "author_type", ["human", "agent"] as const) ?? "human";
+    const round = b.round;
+    if (round !== undefined && (typeof round !== "number" || !Number.isInteger(round) || round < 1))
+      throw new HttpError(400, "round must be a positive integer");
+    if (authorType === "human" && round !== undefined) throw new HttpError(400, "human comments always open a new round");
+    const comment = await addComment(db, idea, {
+      author_type: authorType,
+      agent_id: str(b, "agent_id"),
+      parent_id: str(b, "parent_id"),
+      body_md: str(b, "body_md", { required: true, max: 20_000 })!,
+      round: round as number | undefined,
+    });
+    return c.json(comment, 201);
+  });
+
+  // Feedback
+  app.post("/api/ideas/:idOrSlug/feedback", async (c) => {
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    const b = await body(c);
+    if (b.vote !== 1 && b.vote !== -1) throw new HttpError(400, "vote must be 1 or -1");
+    const fb = await addFeedback(db, idea, { vote: b.vote, reason: str(b, "reason", { max: 500 }), build_id: str(b, "build_id") });
+    return c.json(fb, 201);
+  });
+
+  // Builds (M1 queues records only; the M2 runner executes them)
+  app.get("/api/builds", async (c) => {
+    const q = c.req.query();
+    return c.json(await listBuilds(db, { idea: q.idea || undefined, status: q.status || undefined, limit: intParam(q.limit) }));
+  });
+
+  app.post("/api/ideas/:idOrSlug/builds", async (c) => {
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    const b = await body(c);
+    const build = await queueBuild(db, idea, {
+      agent_id: str(b, "agent_id"),
+      model: str(b, "model", { max: 200 }),
+      harness: oneOf(b, "harness", HARNESSES),
+      profile: oneOf(b, "profile", PROFILES),
+    });
+    return c.json(build, 201);
+  });
+
+  app.get("/api/runs", async (c) => {
+    const q = c.req.query();
+    return c.json(await listRuns(db, { kind: q.kind || undefined, idea: q.idea || undefined, limit: intParam(q.limit) }));
+  });
+
+  // Agents
+  app.get("/api/agents", async (c) => c.json(await listAgents(db)));
+
+  app.post("/api/agents", async (c) => {
+    const b = await body(c);
+    const agent = await createAgent(db, {
+      slug: str(b, "slug", { max: 60 }),
+      name: str(b, "name", { required: true, max: 100 })!.trim(),
+      role: oneOf(b, "role", ROLES, true)!,
+      system_prompt: str(b, "system_prompt", { max: 50_000 }),
+      memory_md: str(b, "memory_md", { max: 50_000 }),
+      model: str(b, "model", { max: 200 }),
+      harness: oneOf(b, "harness", HARNESSES),
+      profile: oneOf(b, "profile", PROFILES),
+      enabled: bool(b, "enabled"),
+    });
+    return c.json(agent, 201);
+  });
+
+  app.patch("/api/agents/:id", async (c) => {
+    const b = await body(c);
+    const name = str(b, "name", { max: 100 });
+    if (name !== undefined && !name.trim()) throw new HttpError(400, "name must not be empty");
+    const agent = await updateAgent(db, c.req.param("id"), {
+      name: name?.trim(),
+      role: oneOf(b, "role", ROLES),
+      system_prompt: str(b, "system_prompt", { max: 50_000 }),
+      memory_md: str(b, "memory_md", { max: 50_000 }),
+      model: str(b, "model", { max: 200 }),
+      harness: oneOf(b, "harness", HARNESSES),
+      profile: oneOf(b, "profile", PROFILES),
+      enabled: bool(b, "enabled"),
+    });
+    return c.json(agent);
+  });
+
+  // Agora triggers (manual / API)
+  app.post("/api/agora/scout", async (c) => {
+    const b = await body(c);
+    const n = b.num;
+    const max = b.max_ideas;
+    if (n !== undefined && typeof n !== "number") throw new HttpError(400, "num must be a number");
+    if (max !== undefined && typeof max !== "number") throw new HttpError(400, "max_ideas must be a number");
+    return c.json(await scoutCapture(opts, { query: str(b, "query", { required: true, max: 300 })!, num: n, max_ideas: max }), 201);
+  });
+
+  app.post("/api/ideas/:idOrSlug/debate", async (c) => {
+    let maxRounds: number | undefined;
+    const raw = await c.req.text();
+    if (raw.trim()) {
+      let b: Body;
+      try {
+        b = JSON.parse(raw) as Body;
+      } catch {
+        throw new HttpError(400, "request body must be a JSON object");
+      }
+      if (b.max_rounds !== undefined) {
+        if (typeof b.max_rounds !== "number" || b.max_rounds < 1 || b.max_rounds > 5) throw new HttpError(400, "max_rounds must be 1..5");
+        maxRounds = b.max_rounds;
+      }
+    }
+    return c.json(await debate(opts, c.req.param("idOrSlug"), { max_rounds: maxRounds }));
+  });
+
+  app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
+
+  // Static demo previews: /demos/<slug>/<buildId>/* from SPECBOOK_RUNS_DIR/<slug>/<buildId>/dist/
+  if (opts.runsDir) {
+    const runsDir = resolve(opts.runsDir);
+    app.use(
+      "/demos/*",
+      serveStatic({
+        root: runsDir,
+        rewriteRequestPath: (p) => {
+          const m = /^\/demos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(p);
+          if (!m) return "/__none__";
+          return `/${m[1]}/${m[2]}/dist${m[3] ?? "/"}`;
+        },
+      }),
+    );
+    app.get("/demos/*", (c) => c.text("Demo not found", 404));
+  }
+
+  // SPA
+  if (opts.webDist && existsSync(join(opts.webDist, "index.html"))) {
+    const dist = resolve(opts.webDist);
+    const indexHtml = readFileSync(join(dist, "index.html"), "utf8");
+    app.use("/*", serveStatic({ root: dist }));
+    app.get("*", (c) => c.html(indexHtml));
+  }
+
+  return app;
+}
