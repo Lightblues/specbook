@@ -2,13 +2,13 @@
 
 Direction: [`.ea/docs/architecture.md`](docs/architecture.md) — close the full **Idea Capture → Agora Debate → Automated Demo Build (Vanilla vs Configured Harness) → Independent QA & Audit** loop, optimizing for quality and extensibility first (CBI tokens, full audit trail in Postgres + `etho`).
 
-## M1 · Core Hub & Agora Loop (now)
+## M1 · Core Hub & Agora Loop (done, awaiting user UI acceptance)
 
-- [ ] `specbook-001`: Monorepo skeleton (`packages/server`, `packages/web`), Postgres 6-table schema (`ideas`, `agents`, `comments`, `feedback`, `builds`, `runs`) with migrations, Hono REST API (`/api/ideas`, `/api/agents`, `/api/comments`, `/api/feedback`, `/api/builds`, `/api/runs`, `/health`), React/Vite/Tailwind UI (Ideas feed, Idea detail with spec + threaded human/agent comments + 👍/👎 feedback, Agents view), and initial Scout (`sonar` fetcher) + Critic/Architect 1–2 round debate loop.
+- [x] `specbook-001` (`6ee4dc1`, review): Monorepo skeleton (`packages/server`, `packages/web`), Postgres 6-table schema (`ideas`, `agents`, `comments`, `feedback`, `builds`, `runs`) with migrations, Hono REST API (`/api/ideas`, `/api/agents`, `/api/comments`, `/api/feedback`, `/api/builds`, `/api/runs`, `/health`), React/Vite/Tailwind UI (Ideas feed, Idea detail with spec + threaded human/agent comments + 👍/👎 feedback, Agents view), and initial Scout (`sonar` fetcher) + Critic/Architect 1–2 round debate loop.
 
-## M2 · Local Vanilla/Configured Runner, Live Demo Preview & QA Gate (next)
+## M2 · Local Vanilla/Configured Runner, Live Demo Preview & QA Gate (now)
 
-- [ ] `specbook-002`: Pluggable Runner (`packages/runner`) running locally on `devcloud_cpu` with clean isolated `HOME`/env profiles (`vanilla` vs `configured`), supporting `claude` / `codex` / `antigravity` / `grok` CLIs via CBI/OmniRoute, explicit timeout/max-turns/crash-safe ledger, static Demo build serving (`/demos/<slug>/<buildId>/`), and `etho` session linkage.
+- [x] `specbook-002` (`bd4e646`, review; follow-ups: etho session page for tap-only sessions, real codex build, antigravity/grok adapters): Pluggable Runner (`packages/runner`) running locally on `devcloud_cpu` with clean isolated `HOME`/env profiles (`vanilla` vs `configured`), supporting `claude` / `codex` / `antigravity` / `grok` CLIs via CBI/OmniRoute, explicit timeout/max-turns/crash-safe ledger, static Demo build serving (`/demos/<slug>/<buildId>/`), and `etho` session linkage.
 - [ ] `specbook-003`: Independent cross-model QA & Playwright playtest gate (non-blank pixel check, zero console errors, contract verification) + comment-triggered incremental rebuilds.
 
 ## M3 · Multi-Model Arena, Graduation & Extensibility (later)
