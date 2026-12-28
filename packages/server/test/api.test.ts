@@ -72,7 +72,7 @@ describe("against specbook_test", { skip: url ? false : "no SPECBOOK_TEST_DATABA
 
   test("health, SPA fallback and demo serving", async () => {
     const { call } = client({ db, llm: null, sonar: null, runsDir, webDist });
-    assert.deepEqual((await call("GET", "/health")).json, { ok: true, db: "ok" });
+    assert.deepEqual((await call("GET", "/health")).json, { ok: true, db: "ok", commit: null });
     const spa = await call("GET", "/ideas/anything");
     assert.equal(spa.status, 200);
     assert.match(spa.text, /id=root/);

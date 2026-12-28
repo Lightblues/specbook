@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ErrorNote, Markdown, Pill, QaBadge, RunStatus, StatusBadge } from "../components.tsx";
 import { ACTIVE_BUILD, api, ETHO_URL, type Agent, type Build, type Comment, type IdeaDetail, type Meta, type QaReport, type ReviewReport, type SmokeReport } from "../lib/api.ts";
-import { cost, duration, timeAgo } from "../lib/format.ts";
+import { absTime, cost, duration, timeAgo } from "../lib/format.ts";
+import { useTrail } from "../lib/chrome.tsx";
 import { useApi } from "../lib/hooks.ts";
+import { useTitle } from "../lib/title.ts";
 
 export function IdeaPage() {
   const { slug } = useParams();
@@ -11,9 +13,11 @@ export function IdeaPage() {
   const meta = useApi<Meta>("/api/meta");
   const idea = detail.data;
 
-  useEffect(() => {
-    document.title = `${idea?.title ?? "Idea"} · Specbook`;
-  }, [idea?.title]);
+  useTitle(idea?.title ?? slug);
+  useTrail([
+    { label: "Ideas", to: "/" },
+    { label: slug ?? "", mono: true, title: idea?.id },
+  ]);
 
   if (detail.error) return <ErrorNote error={detail.error} />;
   if (!idea) return <p className="muted">Loading…</p>;
@@ -25,16 +29,9 @@ export function IdeaPage() {
 
   return (
     <div className="space-y-5">
-      <nav className="muted text-sm">
-        <Link to="/" className="hover:underline">
-          Ideas
-        </Link>{" "}
-        / <span>{idea.title}</span>
-      </nav>
-
       <header className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold tracking-tight">{idea.title}</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{idea.title}</h1>
           {idea.summary && <p className="muted mt-1">{idea.summary}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             <Pill>{idea.source_kind}</Pill>
@@ -423,9 +420,9 @@ function BuildItem({
         {running && <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-sky-500" aria-hidden />}
         <QaBadge pass={b.qa_pass} />
         {review && <ReviewBadge review={review} />}
-        <span className="muted ml-auto text-xs" title={b.id}>
+        <Link className="muted mono ml-auto text-xs hover:underline" to={`/ideas/${slug}/builds/${b.id}`} title={`${b.id} · ${absTime(b.created_at)}`}>
           {short(b.id)} · {timeAgo(b.created_at)}
-        </span>
+        </Link>
       </div>
       {(b.parent_build_id || lin.children.length > 0) && (
         <div className="muted mt-1 text-xs">
@@ -527,7 +524,7 @@ function BuildItem({
   );
 }
 
-function ReviewBadge({ review }: { review: ReviewReport }) {
+export function ReviewBadge({ review }: { review: ReviewReport }) {
   const cls: Record<string, string> = {
     passed: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300",
     failed: "bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300",
@@ -623,7 +620,7 @@ function ReviewDetails({ review }: { review: ReviewReport }) {
   );
 }
 
-function QaDetails({ base, report }: { base: string; report: QaReport }) {
+export function QaDetails({ base, report }: { base: string; report: QaReport }) {
   // Builds before the two-layer gate stored the smoke report at the top level.
   const smoke: SmokeReport | null = report.smoke !== undefined ? report.smoke : report;
   const guard = smoke?.spec_guard;

@@ -1,20 +1,96 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+/* Desktop needs a tall screen as well as a wide one, so a phone on its side keeps the phone layout (pwa skill). */
+@custom-variant md (@media (width >= 48rem) and (height >= 30rem));
+@custom-variant max-md (@media (width < 48rem), (height < 30rem));
+
+/* One hue (teal, ~182, the icon tile #0f766e): the accent replaces indigo, and the neutrals carry the hue lightly
+   (pwa skill references/design.md). Components keep their zinc-* / indigo-* classes; the theme retints them. */
+@theme {
+  --color-zinc-50: oklch(0.975 0.008 182);
+  --color-zinc-100: oklch(0.955 0.009 182);
+  --color-zinc-200: oklch(0.915 0.01 182);
+  --color-zinc-300: oklch(0.865 0.011 182);
+  --color-zinc-400: oklch(0.7 0.012 182);
+  --color-zinc-500: oklch(0.55 0.012 182);
+  --color-zinc-600: oklch(0.445 0.012 182);
+  --color-zinc-700: oklch(0.37 0.012 182);
+  --color-zinc-800: oklch(0.29 0.013 182);
+  --color-zinc-900: oklch(0.225 0.014 182);
+  --color-zinc-950: oklch(0.19 0.014 182);
+
+  --color-indigo-50: oklch(0.97 0.02 182);
+  --color-indigo-100: oklch(0.93 0.04 182);
+  --color-indigo-200: oklch(0.87 0.07 182);
+  --color-indigo-300: oklch(0.82 0.1 182);
+  --color-indigo-400: oklch(0.76 0.115 182);
+  --color-indigo-500: oklch(0.6 0.11 182);
+  --color-indigo-600: oklch(0.52 0.095 182);
+  --color-indigo-700: oklch(0.46 0.085 182);
+  --color-indigo-800: oklch(0.4 0.07 182);
+
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* The app shell fills the visual viewport and only `#scroller` scrolls (src/lib/viewport.ts). */
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+  -webkit-text-size-adjust: 100%;
+}
+#root {
+  height: 100%;
+}
+.app-shell {
+  position: fixed;
+  inset-inline: 0;
+  top: 0;
+  height: var(--app-height, 100dvh);
+  translate: 0 var(--app-top, 0px);
+  display: flex;
+  flex-direction: column;
+}
+#scroller {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.pad-x {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+@media (width >= 48rem) and (height >= 30rem) {
+  .pad-x {
+    padding-left: max(1.5rem, env(safe-area-inset-left));
+    padding-right: max(1.5rem, env(safe-area-inset-right));
+  }
+}
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
 
 @layer base {
   body {
-    @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
+    @apply bg-zinc-50 text-sm text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
   }
 }
 
 @layer components {
-  .card { @apply rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900; }
+  .card { @apply rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900; }
   .input {
-    @apply w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm outline-none
+    @apply w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-base md:text-sm outline-none
       focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-950;
   }
   .btn {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium
       hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800;
   }
   .btn-primary { @apply border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500 dark:border-indigo-500 dark:bg-indigo-600 dark:hover:bg-indigo-500; }

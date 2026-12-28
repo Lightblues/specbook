@@ -10,6 +10,7 @@ import {
   addFeedback,
   createAgent,
   createIdea,
+  findAgent,
   findIdea,
   HARNESSES,
   IDEA_STATUSES,
@@ -29,6 +30,7 @@ import {
   updateAgent,
   updateIdea,
 } from "./store.ts";
+import { DEMO_SANDBOX_CSP, demoHostOf, gateAuth, isProxied, QA_ARTIFACT_CSP, servedHost, type SecurityOptions } from "./security.ts";
 import { HttpError, UUID_RE } from "./util.ts";
 
 const MIME: Record<string, string> = {
@@ -58,6 +60,10 @@ export interface AppOptions extends AgoraDeps {
   executor?: BuildExecutor | null;
   /** Per-idea cap on comment- and agent-triggered rebuilds (default 3). */
   autoRebuildCap?: number;
+  /** Gate assertion, app host and demo origin (security.ts). */
+  security?: SecurityOptions;
+  /** What /health and /api/version report about the server. */
+  server?: { version: string; commit: string | null; startedAt: string };
 }
 
 // ---------- input validation (small, explicit; no schema library) ----------
@@ -141,13 +147,39 @@ export function createApp(opts: AppOptions) {
     return c.json({ error: "internal error" }, 500);
   });
 
+  const security = opts.security ?? {};
+  const demoOrigin = security.demoOrigin ? security.demoOrigin.replace(/\/+$/, "") : null;
+  const demoHost = demoHostOf(demoOrigin);
+  const server = opts.server ?? { version: "0.0.0", commit: null, startedAt: new Date().toISOString() };
+  app.use("*", gateAuth(security));
+
   app.get("/health", async (c) => {
     try {
       await db.query("SELECT 1");
-      return c.json({ ok: true, db: "ok" });
+      return c.json({ ok: true, db: "ok", commit: server.commit });
     } catch {
-      return c.json({ ok: false, db: "down" }, 503);
+      return c.json({ ok: false, db: "down", commit: server.commit }, 503);
     }
+  });
+
+  const webBuild = () => {
+    if (!opts.webDist) return null;
+    try {
+      return JSON.parse(readFileSync(join(opts.webDist, "version.json"), "utf8")) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  };
+
+  app.get("/version.json", (c) => {
+    c.header("cache-control", "no-cache");
+    const web = webBuild();
+    return web ? c.json(web) : c.json({ error: "no web build" }, 404);
+  });
+
+  app.get("/api/version", (c) => {
+    c.header("cache-control", "no-cache");
+    return c.json({ version: server.version, commit: server.commit, started_at: server.startedAt, web: webBuild(), demo_origin: demoOrigin });
   });
 
   app.get("/api/meta", (c) =>
@@ -160,6 +192,7 @@ export function createApp(opts: AppOptions) {
       llm: Boolean(opts.llm),
       runner: opts.executor ? opts.executor.runnerName : null,
       sonar: Boolean(opts.sonar),
+      demo_origin: demoOrigin,
     }),
   );
 
@@ -325,8 +358,22 @@ export function createApp(opts: AppOptions) {
     return c.json(await listRuns(db, { kind: q.kind || undefined, idea: q.idea || undefined, limit: intParam(q.limit) }));
   });
 
+  app.get("/api/runs/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!UUID_RE.test(id)) throw new HttpError(404, `run not found: ${id}`);
+    const { rows } = await db.query(
+      `SELECT r.*, a.slug AS agent_slug, a.name AS agent_name, a.role AS agent_role, i.slug AS idea_slug, i.title AS idea_title
+       FROM runs r LEFT JOIN agents a ON a.id = r.agent_id LEFT JOIN ideas i ON i.id = r.idea_id WHERE r.id = $1`,
+      [id],
+    );
+    if (!rows[0]) throw new HttpError(404, `run not found: ${id}`);
+    return c.json(rows[0]);
+  });
+
   // Agents
   app.get("/api/agents", async (c) => c.json(await listAgents(db)));
+
+  app.get("/api/agents/:idOrSlug", async (c) => c.json(await findAgent(db, c.req.param("idOrSlug"))));
 
   app.post("/api/agents", async (c) => {
     const b = await body(c);
@@ -410,10 +457,23 @@ export function createApp(opts: AppOptions) {
         file = safeJoin(join(base, "dist"), rest);
         if (file && existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
       }
+      const qa = rest.startsWith("/__qa/");
+      // Through the gate on the app host, a demo page goes to the demo origin (QA artifacts are data and stay).
+      if (!qa && demoOrigin && isProxied(c) && servedHost(c) !== demoHost) {
+        const q = c.req.url.indexOf("?");
+        return c.redirect(`${demoOrigin}${c.req.path}${q >= 0 ? c.req.url.slice(q) : ""}`, 302);
+      }
       if (!file || !existsSync(file) || !statSync(file).isFile()) return c.text("Demo not found", 404);
-      return new Response(readFileSync(file), {
-        headers: { "content-type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream", "x-content-type-options": "nosniff" },
-      });
+      const headers: Record<string, string> = {
+        "content-type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+      };
+      if (qa) headers["content-security-policy"] = QA_ARTIFACT_CSP;
+      // On its own origin a demo is already apart from the app; an opaque sandbox there would make its own assets
+      // cross-site requests, which the gate's SameSite=Lax cookie does not reach (architecture.md §3F).
+      else if (!(demoHost && isProxied(c) && servedHost(c) === demoHost)) headers["content-security-policy"] = DEMO_SANDBOX_CSP;
+      return new Response(readFileSync(file), { headers });
     });
     app.get("/demos/:slug/:buildId", (c) => c.redirect(`${c.req.path}/`, 301));
     app.get("/demos/*", (c) => c.text("Demo not found", 404));
@@ -423,8 +483,18 @@ export function createApp(opts: AppOptions) {
   if (opts.webDist && existsSync(join(opts.webDist, "index.html"))) {
     const dist = resolve(opts.webDist);
     const indexHtml = readFileSync(join(dist, "index.html"), "utf8");
+    app.use("/*", async (c, next) => {
+      await next();
+      const p = c.req.path;
+      if (p.startsWith("/assets/")) c.header("cache-control", "public, max-age=31536000, immutable");
+      else if (p === "/sw.js" || p === "/version.json" || p === "/" || p === "/index.html") c.header("cache-control", "no-cache");
+      if (!p.startsWith("/demos/")) c.header("x-frame-options", "SAMEORIGIN");
+    });
     app.use("/*", serveStatic({ root: dist }));
-    app.get("*", (c) => c.html(indexHtml));
+    app.get("*", (c) => {
+      c.header("cache-control", "no-cache");
+      return c.html(indexHtml);
+    });
   }
 
   return app;

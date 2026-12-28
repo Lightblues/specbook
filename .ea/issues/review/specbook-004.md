@@ -2,7 +2,7 @@
 schema_version: 1
 id: specbook-004
 title: "PWA shell and gate-assertion auth for specbook.easonsi.site"
-status: todo
+status: review
 priority: high
 delivery: commit
 review: true
@@ -54,3 +54,68 @@ Never:
 
 Ask:
 - Only if the demo isolation cannot be done without breaking the QA smoke or the in-app preview.
+
+## Outcome
+
+**Status:** done, ready for review (branch `issue/specbook-004`, not pushed or merged).
+
+**Summary.**
+- **Gate-assertion auth** (`packages/server/src/security.ts`, verifier copied verbatim to `gate-assertion.ts`):
+  - Loopback without proxy or gate headers is trusted.
+  - Any proxied request (`X-Forwarded-*`, `X-Gate-*`, non-loopback) needs a valid `X-Gate-Assertion` from `GATE_ASSERTION_PUBKEY`. The assertion's `host` must equal the served host (app or demo host), and the owner must be `eason`. Otherwise the request gets 401.
+  - Fails closed without the key.
+  - `/health` (now `{ok, db, commit}`), the manifest, the icons and `/version.json` are public.
+  - `/api` refuses `Sec-Fetch-Site: same-site|cross-site` for every caller (CSRF from demos).
+- **Demo isolation (lead's option A):**
+  - With `SPECBOOK_DEMO_ORIGIN` set, a demo on the app host is 302'd to `specbook-demos.easonsi.site`. The demo host serves only `/demos/*` and `/health` (404 otherwise), and it needs an assertion for its own host.
+  - **The demo host uses origin separation only, without the CSP sandbox.** A sandboxed document is an opaque origin, and Chromium then does not send the gate's host-only `SameSite=Lax` cookie on the demo's own JS/CSS requests (reproduced), so its assets would 401 at the gate.
+  - When `SPECBOOK_DEMO_ORIGIN` is unset, and on loopback, demos keep the strict sandbox (`sandbox allow-scripts …`, no `allow-same-origin`).
+  - QA artifacts stay on the app host with an inert CSP.
+- **PWA:**
+  - manifest (standalone, portrait, teal theme, SVG + 192/512 + maskable icons); apple-touch-icon, favicon.ico, iOS meta tags, `crossorigin="use-credentials"`;
+  - no-zoom viewport, safe-area padding, 16 px inputs on phone;
+  - network-first `sw.js` per the pwa skill; build stamp, `version.json`, new-version bar.
+- **Shell:**
+  - fixed app shell; one sticky header with an identity row plus a breadcrumb row;
+  - desktop top nav; phone tab bar Ideas/Runs/Agents/More; a tap on the header or the active tab scrolls to top;
+  - ⋯ page menu, ⌘K palette (chips), `?` help sheet, About and More pages;
+  - every level is a URL, including `/ideas/:slug/builds/:id`, `/builds/:id`, `/runs/:id` and `/agents/:slug`; tab titles name the object;
+  - new `GET /api/runs/:id`, `GET /api/agents/:idOrSlug` and `/api/version`.
+  - Teal palette; light and dark.
+
+**Files changed.**
+- Server: `packages/server/src/{security.ts,gate-assertion.ts}` (new), `app.ts`, `main.ts`.
+- Tests: `test/security.test.ts` (new), `test/api.test.ts`.
+- Web: `index.html`, `vite.config.ts`, `src/vite-env.d.ts`, `src/index.css`, `src/main.tsx`.
+- Web lib: `src/lib/{chrome.tsx,title.ts,version.ts,viewport.ts,format.ts}`.
+- Web shell: `src/shell/*`.
+- Web pages: `src/pages/{build,run,about,more}.tsx` (new), `ideas/idea/runs/agents.tsx`.
+- Web public files and scripts: `public/{manifest.webmanifest,sw.js,icon-*.png,apple-touch-icon.png,favicon.ico}`, `scripts/icons.mjs`.
+- Docs: `.ea/docs/architecture.md` §3F and §4, `AGENTS.md`.
+
+**Verification.**
+- `npm run typecheck && npm test && npm run build`: clean, with 79/79 tests passing (14 new in `security.test.ts`, using a synthetic Ed25519 key).
+- Temporary server from this worktree on port 33449 against `specbook_test`, behind three local stand-in gates (one signing for the app host, one for the demo host, one not signing). curl results:
+  - `/api/meta` was 200 with an assertion and 401 without.
+  - Public paths were 200; `/` without an assertion was 401.
+  - A demo on the app host was 302'd to the demo origin.
+  - The demo host served the demo and its assets with no CSP, and returned 404 for `/api/meta` and `/`.
+  - On loopback the demo got the sandbox CSP; the QA png got the inert CSP.
+- Playwright through the signing gate at 1280×800 and 390×844, light and dark:
+  - manifest parsed with 0 installability errors; SW active;
+  - titles right; trail `Ideas / Pixel Garden / 9cd72010` with clickable crumbs;
+  - the palette and its chips worked; menu entries were right; About filled; phone tab bar shown;
+  - 0 console errors.
+- Screenshots: `/data/specbook/e2e-004/{desktop,phone}-{light,dark}-{ideas,idea,build,palette,menu,about}.png`, `phone-{light,dark}-runs.png`, `desktop-light-help.png`.
+- The temp server and gates were stopped by PID.
+
+**Notes.**
+- Caddy's public list has no `/icon-maskable-*.png` or `/version.json`. Both are only fetched by signed-in pages, so this is fine; add them to Caddy if install from a signed-out browser should show maskable icons.
+- The app also accepts the comma-separated `GATE_ASSERTION_PUBKEY` for key rotation.
+
+**Live checks after merge.**
+1. Set `SPECBOOK_DEMO_ORIGIN=https://specbook-demos.easonsi.site` in the `specbook` unit, rebuild, and restart.
+2. `curl https://specbook.easonsi.site/health` shows only `{ok, db, commit}`, and the commit matches the merge.
+3. Signed in at https://specbook.easonsi.site: pages and `/api/meta` work, and the About page shows the commit and served build. Without a session, `/api/meta` is stopped by the gate.
+4. Open a demo: it lands on `specbook-demos.easonsi.site/demos/...` and its assets load. `https://specbook-demos.easonsi.site/api/meta` is 404.
+5. Install to the home screen on iOS and desktop Chrome: icon, standalone, SW active (About → Environment).

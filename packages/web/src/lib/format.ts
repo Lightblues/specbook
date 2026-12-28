@@ -17,3 +17,14 @@ export function duration(ms: string | number | null): string {
 export function cost(v: string | null): string {
   return v === null || v === undefined ? "—" : `$${Number(v).toFixed(3)}`;
 }
+
+/** Absolute local time, for hover titles: `2026-12-28 21:57:03`. */
+export function absTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** Short id: the first 8 characters of a UUID. */
+export const shortId = (id: string) => id.slice(0, 8);

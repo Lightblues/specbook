@@ -1,27 +1,33 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useNavigate, useParams } from "react-router";
 import { ErrorNote, Markdown, Pill } from "../components.tsx";
 import { api, type Agent, type Meta } from "../lib/api.ts";
 import { timeAgo } from "../lib/format.ts";
+import { useTrail } from "../lib/chrome.tsx";
 import { useApi } from "../lib/hooks.ts";
+import { useTitle } from "../lib/title.ts";
 
 export function AgentsPage() {
   const agents = useApi<Agent[]>("/api/agents");
   const meta = useApi<Meta>("/api/meta");
-  const [selected, setSelected] = useState<string | null>(null);
+  // Each agent is its own URL (`/agents/:slug`); `/agents` shows the first one without changing the URL.
+  const { slug } = useParams();
+  const navigate = useNavigate();
+  const current = (slug ? agents.data?.find((a) => a.slug === slug || a.id === slug) : agents.data?.[0]) ?? null;
+  const selected = current?.id ?? null;
+  const setSelected = (id: string) => {
+    const a = agents.data?.find((x) => x.id === id);
+    if (a) void navigate(`/agents/${a.slug}`);
+  };
 
-  useEffect(() => {
-    document.title = "Agents · Specbook";
-  }, []);
-  useEffect(() => {
-    if (!selected && agents.data?.length) setSelected(agents.data[0].id);
-  }, [agents.data, selected]);
-
-  const current = agents.data?.find((a) => a.id === selected) ?? null;
+  useTitle(slug ? current?.name ?? slug : null, "Agents");
+  useTrail(slug ? [{ label: "Agents", to: "/agents" }, { label: current?.slug ?? slug, mono: true, title: current?.id }] : []);
+  const error = slug && agents.data && !current ? `agent not found: ${slug}` : null;
 
   return (
     <div className="space-y-5">
-      <h1 className="text-2xl font-semibold tracking-tight">Agents</h1>
-      <ErrorNote error={agents.error} />
+      <h1 className="text-xl font-semibold tracking-tight">Agents</h1>
+      <ErrorNote error={agents.error ?? error} />
       <div className="grid gap-5 md:grid-cols-[18rem_minmax(0,1fr)]">
         <ul className="space-y-2">
           {agents.data?.map((a) => (

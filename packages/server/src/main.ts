@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { LocalRunner } from "@specbook/runner";
@@ -41,6 +43,17 @@ if (executor) {
   if (r.failed || r.requeued) console.log(`builds recovered: ${r.failed} marked failed, ${r.requeued} re-queued`);
 } else console.log("no runner key (SPECBOOK_RUNNER_API_KEY / OMNIROUTER_API_KEY): builds are queued but not executed");
 
+const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
+let commit: string | null = null;
+try {
+  commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim() || null;
+} catch {
+  commit = null;
+}
+const version = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+const gateKeys = (env.GATE_ASSERTION_PUBKEY ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+if (!gateKeys.length) console.log("GATE_ASSERTION_PUBKEY unset: requests through the gate are refused (401); loopback callers still work");
+
 const app = createApp({
   db,
   llm,
@@ -49,6 +62,12 @@ const app = createApp({
   runsDir,
   executor,
   autoRebuildCap: env.SPECBOOK_AUTO_REBUILD_CAP ? Number(env.SPECBOOK_AUTO_REBUILD_CAP) : undefined,
+  security: {
+    gatePublicKey: gateKeys.length ? gateKeys : null,
+    appHost: env.SPECBOOK_PUBLIC_HOST ?? "specbook.easonsi.site",
+    demoOrigin: env.SPECBOOK_DEMO_ORIGIN || null,
+  },
+  server: { version, commit, startedAt: new Date().toISOString() },
 });
 
 const port = Number(env.PORT ?? 33049);

@@ -3,7 +3,9 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { ErrorNote, Modal, Pill, StatusBadge } from "../components.tsx";
 import { api, type Idea, type Meta } from "../lib/api.ts";
 import { timeAgo } from "../lib/format.ts";
+import { usePageActions } from "../lib/chrome.tsx";
 import { useApi } from "../lib/hooks.ts";
+import { useTitle } from "../lib/title.ts";
 
 export function IdeasPage() {
   const [params, setParams] = useSearchParams();
@@ -14,9 +16,8 @@ export function IdeasPage() {
   const [scouting, setScouting] = useState(false);
   const meta = useApi<Meta>("/api/meta");
 
-  useEffect(() => {
-    document.title = "Ideas · Specbook";
-  }, []);
+  useTitle("Ideas");
+  usePageActions([{ label: "New idea", onSelect: () => setCreating(true) }], []);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -44,7 +45,7 @@ export function IdeasPage() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Ideas</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Ideas</h1>
         <div className="ml-auto flex gap-2">
           <button className="btn" onClick={() => setScouting(true)} disabled={!meta.data?.llm || !meta.data?.sonar} title="Run the Scout through sonar">
             Run Scout

@@ -1,9 +1,9 @@
-import { useEffect } from "react";
 import { Link } from "react-router";
 import { ErrorNote, EthoLink, Pill, QaBadge, RunStatus } from "../components.tsx";
 import { type Build, type Run } from "../lib/api.ts";
-import { cost, duration, timeAgo } from "../lib/format.ts";
+import { absTime, cost, duration, shortId, timeAgo } from "../lib/format.ts";
 import { useApi } from "../lib/hooks.ts";
+import { useTitle } from "../lib/title.ts";
 
 const th = "px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400";
 const td = "px-3 py-2 align-top whitespace-nowrap";
@@ -12,13 +12,11 @@ export function RunsPage() {
   const builds = useApi<Build[]>("/api/builds?limit=100");
   const runs = useApi<Run[]>("/api/runs?limit=200");
 
-  useEffect(() => {
-    document.title = "Runs · Specbook";
-  }, []);
+  useTitle("Runs");
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold tracking-tight">Runs &amp; Audit</h1>
+      <h1 className="text-xl font-semibold tracking-tight">Runs &amp; Audit</h1>
 
       <section className="space-y-2">
         <h2 className="font-semibold">Builds</h2>
@@ -52,7 +50,10 @@ export function RunsPage() {
               {builds.data?.map((b) => (
                 <tr key={b.id}>
                   <td className={td}>
-                    <RunStatus status={b.status} />
+                    <Link to={`/ideas/${b.idea_slug}/builds/${b.id}`} className="inline-flex items-center gap-2 hover:underline" title={b.id}>
+                      <RunStatus status={b.status} />
+                      <span className="mono muted text-xs">{shortId(b.id)}</span>
+                    </Link>
                   </td>
                   <td className={td}>
                     <Link className="hover:underline" to={`/ideas/${b.idea_slug}`}>
@@ -82,7 +83,7 @@ export function RunsPage() {
                       <span className="muted">—</span>
                     )}
                   </td>
-                  <td className={`${td} muted`}>{timeAgo(b.created_at)}</td>
+                  <td className={`${td} muted`} title={absTime(b.created_at)}>{timeAgo(b.created_at)}</td>
                 </tr>
               ))}
             </tbody>
@@ -122,7 +123,10 @@ export function RunsPage() {
               {runs.data?.map((r) => (
                 <tr key={r.id} title={r.summary ?? undefined}>
                   <td className={td}>
-                    <RunStatus status={r.status} />
+                    <Link to={`/runs/${r.id}`} className="inline-flex items-center gap-2 hover:underline" title={r.id}>
+                      <RunStatus status={r.status} />
+                      <span className="mono muted text-xs">{shortId(r.id)}</span>
+                    </Link>
                   </td>
                   <td className={`${td} capitalize`}>{r.kind}</td>
                   <td className={td}>{r.agent_slug ?? "—"}</td>
@@ -144,7 +148,7 @@ export function RunsPage() {
                   <td className={td}>
                     <EthoLink id={r.etho_session_id} />
                   </td>
-                  <td className={`${td} muted`}>{timeAgo(r.started_at)}</td>
+                  <td className={`${td} muted`} title={absTime(r.started_at)}>{timeAgo(r.started_at)}</td>
                 </tr>
               ))}
             </tbody>
