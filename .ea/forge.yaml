@@ -1,5 +1,5 @@
 schema_version: 1
 prefix: specbook
-sync: git
+sync: server
 delivery: commit
 review: false

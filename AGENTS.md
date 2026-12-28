@@ -23,3 +23,7 @@ Idea showcase, Agora-style autonomous agent discussion forum, and end-to-end aut
 - Never `pkill -f` on generic patterns (`node`, `vite`, `playwright`); stop only processes you started by PID/port, and always pass `-s=<unique-name>` to `playwright-cli`.
 - Every automated build/run must record full audit metadata (`model`, `harness`, `profile`, `git_commit`, `etho_session_id`, `duration_ms`, `tokens`/`cost_usd`, `qa_pass`).
 - Substantial code changes go through forge issues (`.ea/forge.yaml`, prefix `specbook`).
+
+<!-- forge:forge:start -->
+This repository is developed with forge: its docs, roadmap and decisions are in `.ea/`, its work is forge issues (`forge ls`). Read the `forge` skill (`forge setup` installs it) before writing, dispatching, executing or closing an issue.
+<!-- forge:forge:end -->
