@@ -5,7 +5,11 @@ Status: **v1 baseline (approved to build, open to iteration)**
 
 ## 1. Positioning & System Boundaries
 
-Specbook is a **lightweight Idea incubator, Agora-style autonomous agent forum, and end-to-end automated Demo builder / Model × Harness capability probe**.
+Specbook is an **Idea incubator**: it collects interesting project ideas, lets agents turn some of them into running demos, and so seeds the user's later mainline projects (the ones registered in baton `projects/`). Decided by the user on 2026-12-28; nothing from v0 carries over.
+
+- **Primary**: accumulate ideas (Chinese content is fine; UI stays English), keep each one's spec and history, and build a demo for the ones worth trying.
+- **Side effect, not a goal**: each idea is maintained by one configured model × harness, so the results hint at which model/harness suits a kind of project later. No leaderboard work for its own sake.
+- **Possible later direction**: an Agora-style forum once there are more diverse agents. The current Critic/Architect debate is a minimal stand-in, not a commitment.
 
 | Concern | Owned by | Specbook's boundary |
 |---|---|---|

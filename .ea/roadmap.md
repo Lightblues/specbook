@@ -1,6 +1,12 @@
 # specbook roadmap (v1)
 
-Direction: [`.ea/docs/architecture.md`](docs/architecture.md) — close the full **Idea Capture → Agora Debate → Automated Demo Build (Vanilla vs Configured Harness) → Independent QA & Audit** loop, optimizing for quality and extensibility first (CBI tokens, full audit trail in Postgres + `etho`).
+Direction (user, 2026-12-28): an **Idea incubator** that accumulates interesting projects and seeds mainline ones; model × harness comparison is a side effect; Agora is a later option. See [`.ea/docs/architecture.md`](docs/architecture.md) §1.
+
+## Now (2026-12-28) · Align before M3
+
+- [ ] Fill ideas: import baton `projects/` and `refs/` as Chinese ideas (`specbook-005`).
+- [ ] Research: kiln, puzzle-jam (ludus) and vibeU mini apps — problems met, core designs, what specbook should borrow (`specbook-006`, `.ea/docs/references.md`).
+- [ ] Re-align the architecture with the user after both (autonomy, debate flow, static-only demos, builder choice, COS).
 
 ## M1 · Core Hub & Agora Loop (done, awaiting user UI acceptance)
 
@@ -13,7 +19,7 @@ Direction: [`.ea/docs/architecture.md`](docs/architecture.md) — close the full
 - [x] `specbook-004` (`c7f50b6`, review): PWA shell, gate-assertion auth, demos on separate origin `specbook-demos.easonsi.site`; public at `https://specbook.easonsi.site` (passkey gate).
 - [ ] Next: interactive QA step (script clicks primary controls, screenshots after) so the reviewer can verify click-type acceptance items; etho session links for isolated-HOME builds.
 
-## M3 · Multi-Model Arena, Graduation & Extensibility (later)
+## M3 · Multi-Model Arena, Graduation & Extensibility (on hold until the re-alignment)
 
 - [ ] Side-by-side multi-model / vanilla-vs-configured comparison view per Idea (quality, turns, duration, QA pass rate, `etho` trace link).
 - [ ] One-click "Graduate" export from a winning Demo into a standalone repository with `forge` + `baton`.
