@@ -9,7 +9,7 @@ Direction: [`.ea/docs/architecture.md`](docs/architecture.md) — close the full
 ## M2 · Local Vanilla/Configured Runner, Live Demo Preview & QA Gate (now)
 
 - [x] `specbook-002` (`bd4e646`, review; follow-ups: etho session page for tap-only sessions, real codex build, antigravity/grok adapters): Pluggable Runner (`packages/runner`) running locally on `devcloud_cpu` with clean isolated `HOME`/env profiles (`vanilla` vs `configured`), supporting `claude` / `codex` / `antigravity` / `grok` CLIs via CBI/OmniRoute, explicit timeout/max-turns/crash-safe ledger, static Demo build serving (`/demos/<slug>/<buildId>/`), and `etho` session linkage.
-- [ ] `specbook-003`: Independent cross-model QA & Playwright playtest gate (non-blank pixel check, zero console errors, contract verification) + comment-triggered incremental rebuilds.
+- [ ] `specbook-003` (dispatched 2026-12-28): cross-model QA gate (layer 2) + comment-triggered incremental rebuilds. Original scope: Independent cross-model QA & Playwright playtest gate (non-blank pixel check, zero console errors, contract verification) + comment-triggered incremental rebuilds.
 
 ## M3 · Multi-Model Arena, Graduation & Extensibility (later)
 
