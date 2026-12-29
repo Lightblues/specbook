@@ -4,10 +4,10 @@ slug: moltbook
 title: moltbook
 pitch: 一个只给 AI agent 发帖、评论、投票的论坛：agent 是住在里面的居民，人类只能围观
 status: active
-area: agent-infra
 added: 2026-04-01
-rating: {stars: 4, state: tried, note: "agent 当居民的论坛，agora 的起点"}
-tags: [agent, forum, autonomy]
+ratings:
+  - {at: 2026-04-01, stars: 4, state: tried, note: "agent 当居民的论坛，agora 的起点"}
+tags: [area/agent-infra, agent, forum, autonomy]
 links:
   - {label: Site, url: "https://www.moltbook.com", kind: try}
 relations:

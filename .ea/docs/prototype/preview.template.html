@@ -96,7 +96,7 @@ function list() {
   const all = Object.values(DATA);
   const q = state.q.trim().toLowerCase();
   let items = all.filter((e) => (state.kind === "all" || e.kind === state.kind) && (!state.area || e.area === state.area) &&
-    state.tags.every((t) => (e.tags || []).includes(t)) && (!state.stars || (e.rating?.stars || 0) >= state.stars) &&
+    state.tags.every((t) => (e.tags || []).some((x) => x === t || x.startsWith(t + "/"))) && (!state.stars || (e.rating?.stars || 0) >= state.stars) &&
     (!state.rstate || e.rating?.state === state.rstate) &&
     (!q || JSON.stringify([e.title, e.pitch, e.tags, e.rating?.note, e.docs.map((d) => d.html)]).toLowerCase().includes(q)));
   const sorters = { added: (a, b) => (b.added || "").localeCompare(a.added || ""), stars: (a, b) => (b.rating?.stars || 0) - (a.rating?.stars || 0) || (b.added || "").localeCompare(a.added || ""),
@@ -104,7 +104,10 @@ function list() {
   items.sort(sorters[state.sort]);
   const counts = Object.fromEntries(KINDS.map(([k]) => [k, all.filter((e) => k === "all" || e.kind === k).length]));
   const areas = [...new Set(all.map((e) => e.area).filter(Boolean))].sort();
-  const tagCount = {}; items.forEach((e) => (e.tags || []).forEach((t) => (tagCount[t] = (tagCount[t] || 0) + 1)));
+  const tagCount = {}; items.forEach((e) => (e.tags || []).filter((t) => !t.startsWith("area/")).forEach((t) => {
+    // a nested tag counts for each of its prefixes: agent/harness → agent, agent/harness
+    t.split("/").forEach((_, i, a) => { const k = a.slice(0, i + 1).join("/"); tagCount[k] = (tagCount[k] || 0) + 1; });
+  }));
   const topTags = Object.entries(tagCount).sort((a, b) => b[1] - a[1]).slice(0, 12);
   const card = (e) => `
       <div class="card" data-s="${e.slug}">
@@ -115,14 +118,14 @@ function list() {
         <div class="pitch">${esc(e.pitch)}</div>
         ${e.rating?.note ? `<div class="rnote">“${esc(e.rating.note)}”</div>` : ""}
         <div class="meta">${e.rel.slice(0, 3).map(relChip).join("")}</div>
-        <div class="meta">${esc(e.area || "")} · added ${esc(e.added || "?")} · ${(e.tags || []).map((t) => "#" + esc(t)).join(" ")}</div>
+        <div class="meta">${esc(e.area || "")} · added ${esc(e.added || "?")} · ${(e.tags || []).filter((t) => !t.startsWith("area/")).map((t) => "#" + esc(t)).join(" ")}</div>
       </div>`;
   const row = (e) => `<tr data-s="${e.slug}"><td>${esc(e.title)}</td><td><span class="kind k-${e.kind}">${e.kind}</span></td><td>${starsHtml(e.rating?.stars)}</td><td>${e.rating?.state ? STATE_LABEL[e.rating.state] : ""}</td><td class="pitch">${esc(e.rating?.note || e.pitch)}</td><td>${esc(e.added || "")}</td></tr>`;
   app.innerHTML = `
     <input class="search" id="q" placeholder="Search: title, pitch, my note, mechanisms, tags…" value="${esc(state.q)}">
     <div class="chips">${KINDS.map(([k, l]) => `<span class="chip ${state.kind === k ? "on" : ""}" data-k="${k}">${l} ${counts[k]}</span>`).join("")}</div>
     <div class="toolbar">
-      <select id="area"><option value="">All areas</option>${areas.map((a) => `<option ${state.area === a ? "selected" : ""}>${a}</option>`).join("")}</select>
+      <select id="area"><option value="">All areas (#area/…)</option>${areas.map((a) => `<option ${state.area === a ? "selected" : ""}>${a}</option>`).join("")}</select>
       <select id="stars"><option value="0">Any rating</option>${[5, 4, 3].map((n) => `<option value="${n}" ${state.stars == n ? "selected" : ""}>${"★".repeat(n)} and up</option>`).join("")}</select>
       <select id="rstate"><option value="">Any state</option>${Object.entries(STATE_LABEL).map(([k, l]) => `<option value="${k}" ${state.rstate === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select id="sort">${[["added", "Newest"], ["stars", "My rating"], ["name", "Name"], ["related", "Most related"]].map(([k, l]) => `<option value="${k}" ${state.sort === k ? "selected" : ""}>Sort: ${l}</option>`).join("")}</select>
@@ -165,13 +168,14 @@ function page(slug) {
   const render = () => {
     app.innerHTML = `
       <div class="head">
-        <div class="cover" style="height:120px;margin:0 0 22px;border-radius:12px;background-image:${e.og ? `url('${e.og}'), ` : ""}${coverCss(e)}">${icon(e)}</div>
+        <div class="cover" style="${e.og ? "height:auto;aspect-ratio:2/1;max-width:520px;" : "height:120px;"}margin:0 0 22px;border-radius:12px;background-image:${e.og ? `url('${e.og}'), ` : ""}${coverCss(e)}">${icon(e)}</div>
         <span class="kind k-${e.kind}">${e.kind}</span>
         <h1>${esc(e.title)}</h1>
         <div class="pitch">${esc(e.pitch)}</div>
         <div class="links">${(e.links || []).map((l) => `<a class="btn ${l.kind === "try" ? "try" : ""} ${l.private ? "private" : ""}" href="${esc(l.url)}" target="_blank" rel="noopener">${LINK_ICON[l.kind] || "↗"} ${esc(l.label)}${l.private ? ' <span class="lock">🔒 private</span>' : ""}</a>`).join("")}
-          ${e.source ? `<a class="btn" href="https://baton.easonsi.site/projects/${esc(e.source.split(":")[1])}" target="_blank">◎ baton</a>` : ""}</div>
+          ${e.source?.startsWith("baton:") ? `<a class="btn" href="https://baton.easonsi.site/projects/${esc(e.source.split(":")[1])}" target="_blank">◎ baton</a>` : ""}</div>
         ${e.rating && (e.rating.stars || e.rating.note) ? `<div class="links" style="margin:4px 0">${starsHtml(e.rating.stars)} <span class="state">${STATE_LABEL[e.rating.state] || ""}</span> ${e.rating.note ? `<span class="rnote">“${esc(e.rating.note)}”</span>` : ""}</div>` : ""}
+        ${e.ratings && e.ratings.length > 1 ? `<details style="font-size:13px;margin:2px 0 6px"><summary class="pitch">My judgment over time (${e.ratings.length})</summary>${e.ratings.slice().reverse().map((r) => `<div style="margin:4px 0">${esc(r.at)} · ${starsHtml(r.stars)} <span class="state">${STATE_LABEL[r.state] || ""}</span> ${esc(r.note || "")}${r.sample ? ' <span class="pitch">(sample)</span>' : ""}</div>`).join("")}</details>` : ""}
         ${e.source && !e.source.startsWith("baton:") ? `<div class="synced">from ${esc(e.source)}</div>` : ""}
         ${b ? `<div class="synced">synced from baton · ${esc(b.status)} · ${esc(b.layer)} · ${esc(b.area)}${b.forge ? ` · forge ${Object.entries(b.forge).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}<br>${esc(b.summary)}</div>` : ""}
       </div>
@@ -185,7 +189,7 @@ function page(slug) {
           <div class="panel" style="margin-top:12px">
             <h3 style="margin:2px 0 6px;font-size:15px">Discussion</h3>
             ${sampleThreads(e)}
-            <div class="compose"><input placeholder="Start a thread…${e.kind === "idea" ? " @owner" : ""}"><span class="btn">👍</span><span class="btn">👎</span></div>
+            <div class="compose"><input placeholder="Start a thread…${e.kind === "idea" ? " @owner" : ""}"><span class="btn">★ Rate</span></div>
             <p class="note" style="margin-top:8px">Sample threads: two levels, each topic open or resolved with the owner's decision.</p>
           </div>
         </div>

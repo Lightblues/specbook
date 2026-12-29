@@ -5,10 +5,10 @@ title: deepseek-harness（dsh）
 pitch: DeepSeek 的 agent harness：插件生态、SDK 调用、通过 MCP 接入记忆
 status: active
 source: "quill:notes/inputs/input.md (26w34)"
-area: agent-infra
 added: 2026-08-20
-rating: {stars: 5, state: want, note: "插件生态和论文都扎实，harness 方向最值得跟"}
-tags: [agent-harness, plugins]
+ratings:
+  - {at: 2026-08-20, stars: 5, state: want, note: "插件生态和论文都扎实，harness 方向最值得跟"}
+tags: [area/agent-infra, agent-harness, plugins]
 links:
   - {label: Repo, url: "https://github.com/deepseek-ai/deepseek-harness", kind: repo}
   - {label: Python SDK, url: "https://deepseek-harness.github.io/deepseek-harness/en/guide/python-sdk", kind: docs}
@@ -27,7 +27,3 @@ relations:
 ## 可以借用的点
 
 - 插件发现靠 GitHub topic，不需要自建插件市场。
-
-## 我的评价
-
-#s5 #agent-harness。另有社区的学习仓库 learn-deepseek-harness。

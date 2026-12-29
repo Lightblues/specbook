@@ -5,10 +5,10 @@ title: vibeU
 pitch: 只给两个人用的手机 App：主屏是一格格共享小模块，以后用一句话生成新模块
 status: active
 source: baton:vibeu
-area: apps
 added: 2026-10-22
-rating: {state: using}
-tags: [pwa, couple, modules, vibe-build]
+ratings:
+  - {at: 2026-10-22, state: using}
+tags: [area/apps, pwa, couple, modules, vibe-build]
 links:
   - {label: App, url: "https://vibeu.easonsi.site", kind: try, private: true}
   - {label: Repo, url: "https://github.com/Lightblues/vibeu", kind: repo}

@@ -5,10 +5,11 @@ title: multica
 pitch: 把人和 AI agent 放进同一个团队：issue 看板、agent 小分队、自动执行
 status: active
 source: "quill:notes/inputs/input.md (prev.1)"
-area: agent-infra
 added: 2026-08-10
-rating: {stars: 4, state: tried, note: "issue + 小分队，但对个人太重；forge 刻意没走这条路"}
-tags: [agent, task-management, team]
+ratings:
+  - {at: 2026-07-20, stars: 5, state: want, note: "人和 agent 一个看板，正是想要的", sample: true}
+  - {at: 2026-08-10, stars: 4, state: tried, note: "issue + 小分队，但对个人太重；forge 刻意没走这条路"}
+tags: [area/agent-infra, agent, task-management, team]
 links:
   - {label: Repo, url: "https://github.com/multica-ai/multica", kind: repo}
   - {label: Autopilot docs, url: "https://multica.ai/docs/autopilots", kind: docs}
@@ -26,7 +27,3 @@ relations:
 ## 对照自己的项目
 
 - forge 的 overview 里明确写了"不是团队工具：没有指派、小分队、角色、收件箱（这些正是 multica 显得重的原因）"。multica 是 forge 刻意没走的那条路，留着作为对照。
-
-## 我的评价
-
-#s4。试用过（有自己的 dashboard）。

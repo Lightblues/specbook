@@ -42,3 +42,13 @@ entries (own repos are private and give a generic logo), else a gradient seeded 
 screenshot (through sonar's browser or the QA screenshot of a live release) can replace the cover later.
 The list: search, kind chips, area, minimum stars, state, sort (newest, my rating, name, most related),
 cards or a compact list, and tag chips with counts for the current result.
+
+## Tags replace area; judgments are a history (2026-12-29, user)
+
+- `area` is gone: one tag namespace with Obsidian-style nesting (`agent/harness`). A filter on `agent` matches
+  `agent/harness`. Reserved prefixes act as facets: `area/<x>` (exactly one per entry, the coarse group, shown
+  as its own dropdown and hidden from the tag chips). More facets later only by adding a reserved prefix.
+- 👍/👎 is gone: the user's judgment is `ratings: [{at, stars, state, note}]`, appended over time, never
+  overwritten; the latest is the current rating, the page shows the history. Proposal approval becomes its own
+  action. The "我的评价" body section is dropped (the rating note holds it). Two history rows (multica,
+  task-master) are marked `sample: true`.

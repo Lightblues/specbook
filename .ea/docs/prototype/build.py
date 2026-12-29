@@ -47,6 +47,11 @@ for d in sorted(p for p in (ROOT / "entries").iterdir() if p.is_dir()):
             tfm, tbody = split(f.read_text())
             docs.append({"path": f.stem, "title": tfm.get("title", f.stem), "html": md(tbody)})
     fm["docs"] = docs
+    # derived: latest judgment, and the area = the first tag under area/
+    hist = sorted(fm.get("ratings") or [], key=lambda r: str(r["at"]))
+    fm["ratings"] = hist
+    fm["rating"] = hist[-1] if hist else None
+    fm["area"] = next((t.split("/", 1)[1] for t in fm.get("tags") or [] if t.startswith("area/")), None)
     # visual: GitHub owner avatar as the icon when there is a repo link; covers are generated client-side
     repo = next((l["url"] for l in fm.get("links") or [] if "github.com/" in l["url"]), None)
     if repo:

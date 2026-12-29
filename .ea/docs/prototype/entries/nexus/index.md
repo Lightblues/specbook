@@ -5,10 +5,10 @@ title: nexus
 pitch: 只有原生 Mac App 才做得到的事：把专注、时间、前台 App 和内存压力变成人和 agent 都能用的上下文
 status: active
 source: baton:nexus
-area: apps
 added: 2026-10-20
-rating: {state: using}
-tags: [macos, native, context]
+ratings:
+  - {at: 2026-10-20, state: using}
+tags: [area/apps, macos, native, context]
 links:
   - {label: "brew install --cask lightblues/tap/nexus", url: "https://github.com/Lightblues/nexus#install", kind: install}
   - {label: Releases, url: "https://github.com/Lightblues/nexus/releases", kind: install}

@@ -4,10 +4,10 @@ slug: vibeu-modules-as-target
 title: 把 vibeU 的模块契约变成 specbook 的一种构建形式
 pitch: Demo 不再只能是静态页：给它一个受限的数据 SDK，就能存东西、能长期用
 status: captured
-area: apps
 added: 2026-12-29
-rating: {state: want}
-tags: [specbook, build-target, sdk]
+ratings:
+  - {at: 2026-12-29, state: want}
+tags: [area/apps, specbook, build-target, sdk]
 links: []
 relations:
   - {relation: borrows, to: vibeu}

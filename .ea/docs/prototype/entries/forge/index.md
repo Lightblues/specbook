@@ -5,10 +5,10 @@ title: forge
 pitch: 以 issue 文件为单位把活派给任意机器上的 coding agent，审核后关闭
 status: active
 source: baton:forge
-area: agent-infra
 added: 2026-10-27
-rating: {state: using}
-tags: [agent, workflow, issues]
+ratings:
+  - {at: 2026-10-27, state: using}
+tags: [area/agent-infra, agent, workflow, issues]
 links:
   - {label: Board, url: "https://forge.easonsi.site", kind: board}
   - {label: CLI, url: "https://www.npmjs.com/package/@lightblues/forge", kind: install}
