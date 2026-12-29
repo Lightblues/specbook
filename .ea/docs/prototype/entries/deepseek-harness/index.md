@@ -4,8 +4,10 @@ slug: deepseek-harness
 title: deepseek-harness（dsh）
 pitch: DeepSeek 的 agent harness：插件生态、SDK 调用、通过 MCP 接入记忆
 status: active
-score: s5
 source: "quill:notes/inputs/input.md (26w34)"
+area: agent-infra
+added: 2026-08-20
+rating: {stars: 5, state: want, note: "插件生态和论文都扎实，harness 方向最值得跟"}
 tags: [agent-harness, plugins]
 links:
   - {label: Repo, url: "https://github.com/deepseek-ai/deepseek-harness", kind: repo}

@@ -23,7 +23,7 @@ try / install / repo / docs / board, `private`), `relations` (`relation`, `to`),
 
 Seven `external` entries drawn from `quill:notes/inputs/input.md` (read-only source): multica, task-master,
 deepseek-harness, openai-agents-sdk, claude-science, understand-anything, folo. Picked to show the range of the
-user's own scores (`#s1`…`#s5`), including a negative example. New fields: `score` (the user's own rating) and
+user's own scores (`#s1`…`#s5`, now `rating.stars`), including a negative example. New fields: `score` (the user's own rating) and
 `source` (where the entry came from). The body adds "对照自己的项目" / "我的评价" where the log has a remark.
 
 Proposed boundary with intake (not decided): intake captures everything the user reads (raw, high volume,
@@ -31,3 +31,14 @@ enriched); specbook holds only what is worth keeping as an idea reference (curat
 user's projects and a verdict). Flow: intake exports items through the export protocol; a scout resident (or
 the user, with `specbook promote <intake item>`) turns the few worth keeping into `external` entries that keep
 `source: intake:<item id>`. specbook never crawls GitHub / Product Hunt / Reddit itself.
+
+## Presentation and filtering (2026-12-29)
+
+Fields added to every entry: `area` (one coarse group: agent-infra, apps, research, reading, dev-tools),
+`added` (date it entered specbook), `rating` `{stars 1-5, state: want | tried | using | dropped, note}` (the
+user's own Douban-style mark; `#s1`…`#s5` map to stars). Visuals are derived, not stored: icon = GitHub owner
+avatar when a repo link exists, else a letter on a gradient; cover = the GitHub social card for `external`
+entries (own repos are private and give a generic logo), else a gradient seeded by the slug. A real site
+screenshot (through sonar's browser or the QA screenshot of a live release) can replace the cover later.
+The list: search, kind chips, area, minimum stars, state, sort (newest, my rating, name, most related),
+cards or a compact list, and tag chips with counts for the current result.

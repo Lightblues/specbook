@@ -4,6 +4,9 @@ slug: export-feed-demo
 title: 导出协议演示页
 pitch: 两个模拟 App 不断写入，读者用游标拉取；把"为什么不会漏数据"做成能点的东西
 status: captured
+area: agent-infra
+added: 2026-12-29
+rating: {state: want}
 tags: [protocol, demo, visualization]
 links: []
 relations:

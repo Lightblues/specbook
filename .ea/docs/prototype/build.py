@@ -47,6 +47,13 @@ for d in sorted(p for p in (ROOT / "entries").iterdir() if p.is_dir()):
             tfm, tbody = split(f.read_text())
             docs.append({"path": f.stem, "title": tfm.get("title", f.stem), "html": md(tbody)})
     fm["docs"] = docs
+    # visual: GitHub owner avatar as the icon when there is a repo link; covers are generated client-side
+    repo = next((l["url"] for l in fm.get("links") or [] if "github.com/" in l["url"]), None)
+    if repo:
+        owner = repo.split("github.com/")[1].split("/")[0]
+        fm["icon"] = f"https://github.com/{owner}.png?size=64"
+        if fm.get("kind") == "external":  # own repos are mostly private: their social card is a generic logo
+            fm["og"] = "https://opengraph.githubassets.com/1/" + "/".join(repo.split("github.com/")[1].split("/")[:2])
     if fm.get("source", "").startswith("baton:"):
         fm["baton"] = baton(fm["source"].split(":", 1)[1])
     entries[fm["slug"]] = fm
@@ -61,5 +68,5 @@ for e in entries.values():
             t["rel"].append({"label": INVERSE.get(r["relation"], r["relation"]), "to": e["slug"]})
 
 tpl = (ROOT / "preview.template.html").read_text()
-(ROOT / "preview.html").write_text(tpl.replace("/*DATA*/null", json.dumps(entries, ensure_ascii=False)))
+(ROOT / "preview.html").write_text(tpl.replace("/*DATA*/null", json.dumps(entries, ensure_ascii=False, default=str)))
 print(f"preview.html: {len(entries)} entries")

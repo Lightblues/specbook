@@ -60,6 +60,17 @@
   .thread.resolved { opacity:.65 } .state { float:right; font-size:12px; color:var(--muted) }
   .compose { display:flex; gap:8px; margin-top:10px } .compose input { flex:1; padding:8px 10px; border:1px solid var(--line);
     border-radius:8px; background:var(--card); color:var(--ink) }
+  .cover { height:96px; margin:-14px -14px 4px; border-radius:12px 12px 0 0; background-size:cover; background-position:center; position:relative }
+  .cover .ico { position:absolute; left:12px; bottom:-14px; width:34px; height:34px; border-radius:8px; border:2px solid var(--card); background:var(--card) }
+  .cover .letter { display:flex; align-items:center; justify-content:center; font-weight:700; color:#fff; font-size:16px }
+  .stars { color:#e0a100; letter-spacing:1px; font-size:13px } .stars .off { color:var(--line) }
+  .state { font-size:11.5px; border:1px solid var(--line); border-radius:5px; padding:0 5px; color:var(--muted) }
+  .rnote { font-size:13px; color:var(--ink); background:var(--chip); border-radius:7px; padding:4px 8px }
+  .toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px }
+  select { padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); font-size:13px }
+  .facet { font-size:12px; color:var(--muted); margin-right:2px } .tagchip { font-size:12px; padding:2px 8px }
+  .view { margin-left:auto } table.rows { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; font-size:14px }
+  table.rows td, table.rows th { padding:7px 10px; border-bottom:1px solid var(--line); text-align:left } table.rows tr:hover td { background:var(--chip); cursor:pointer }
   .note { font-size:12.5px; color:var(--muted); margin-top:28px; border-top:1px solid var(--line); padding-top:10px }
 </style>
 </head>
@@ -70,34 +81,64 @@
 const DATA = /*DATA*/null;
 const KINDS = [["all","All"],["idea","Ideas"],["project","My projects"],["external","External"]];
 const LINK_ICON = { try:"▶", install:"↓", repo:"⌥", docs:"≡", board:"▦" };
-let state = { kind:"all", q:"" };
+let state = { kind:"all", q:"", area:"", tags:[], stars:0, rstate:"", sort:"added", view:"cards" };
+const STATE_LABEL = { want:"想看", tried:"试过", using:"在用", dropped:"弃了" };
+const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
+const coverCss = (e) => { const h = hue(e.slug); return `linear-gradient(135deg, hsl(${h} 55% 55%), hsl(${(h + 60) % 360} 60% 42%))`; };
+const starsHtml = (n) => n ? `<span class="stars">${"★".repeat(n)}<span class="off">${"★".repeat(5 - n)}</span></span>` : "";
+const icon = (e) => e.icon ? `<img class="ico" src="${e.icon}" alt="" loading="lazy">` : `<span class="ico letter" style="background:${coverCss(e)}">${esc(e.title[0].toUpperCase())}</span>`;
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const relChip = (r) => `<span class="rel">${esc(r.label)} ${DATA[r.to] ? `<a href="#${r.to}">${esc(DATA[r.to].title)}</a>` : esc(r.to)}</span>`;
 
 function list() {
   document.getElementById("crumb").textContent = "· Entries";
   document.title = "Entries · Specbook";
+  const all = Object.values(DATA);
   const q = state.q.trim().toLowerCase();
-  const items = Object.values(DATA).filter((e) => (state.kind === "all" || e.kind === state.kind) &&
-    (!q || JSON.stringify([e.title, e.pitch, e.tags, e.docs.map((d) => d.html)]).toLowerCase().includes(q)));
-  const counts = Object.fromEntries(KINDS.map(([k]) => [k, Object.values(DATA).filter((e) => k === "all" || e.kind === k).length]));
-  app.innerHTML = `
-    <input class="search" id="q" placeholder="Search entries: title, pitch, mechanisms, tags…" value="${esc(state.q)}">
-    <div class="chips">${KINDS.map(([k, l]) => `<span class="chip ${state.kind === k ? "on" : ""}" data-k="${k}">${l} ${counts[k]}</span>`).join("")}</div>
-    <div class="grid">${items.map((e) => `
+  let items = all.filter((e) => (state.kind === "all" || e.kind === state.kind) && (!state.area || e.area === state.area) &&
+    state.tags.every((t) => (e.tags || []).includes(t)) && (!state.stars || (e.rating?.stars || 0) >= state.stars) &&
+    (!state.rstate || e.rating?.state === state.rstate) &&
+    (!q || JSON.stringify([e.title, e.pitch, e.tags, e.rating?.note, e.docs.map((d) => d.html)]).toLowerCase().includes(q)));
+  const sorters = { added: (a, b) => (b.added || "").localeCompare(a.added || ""), stars: (a, b) => (b.rating?.stars || 0) - (a.rating?.stars || 0) || (b.added || "").localeCompare(a.added || ""),
+    name: (a, b) => a.title.localeCompare(b.title), related: (a, b) => b.rel.length - a.rel.length };
+  items.sort(sorters[state.sort]);
+  const counts = Object.fromEntries(KINDS.map(([k]) => [k, all.filter((e) => k === "all" || e.kind === k).length]));
+  const areas = [...new Set(all.map((e) => e.area).filter(Boolean))].sort();
+  const tagCount = {}; items.forEach((e) => (e.tags || []).forEach((t) => (tagCount[t] = (tagCount[t] || 0) + 1)));
+  const topTags = Object.entries(tagCount).sort((a, b) => b[1] - a[1]).slice(0, 12);
+  const card = (e) => `
       <div class="card" data-s="${e.slug}">
-        <span class="kind k-${e.kind}">${e.kind}</span>
+        <div class="cover" style="${e.og ? "height:auto;aspect-ratio:2/1;" : ""}background-image:${e.og ? `url('${e.og}'), ` : ""}${coverCss(e)}">${icon(e)}</div>
+        <div style="height:8px"></div>
+        <div class="meta"><span class="kind k-${e.kind}">${e.kind}</span>${e.rating?.state ? `<span class="state">${STATE_LABEL[e.rating.state]}</span>` : ""}${starsHtml(e.rating?.stars)}</div>
         <div class="title">${esc(e.title)}</div>
         <div class="pitch">${esc(e.pitch)}</div>
+        ${e.rating?.note ? `<div class="rnote">“${esc(e.rating.note)}”</div>` : ""}
         <div class="meta">${e.rel.slice(0, 3).map(relChip).join("")}</div>
-        <div class="meta">${e.score ? `<b>#${esc(e.score)}</b> · ` : ""}${esc(e.status)}${e.baton ? ` · ${esc(e.baton.layer)}` : ""} · ${(e.tags || []).map((t) => "#" + esc(t)).join(" ")}
-          ${e.docs.length > 1 ? ` · ${e.docs.length} docs` : ""}</div>
-      </div>`).join("") || "<p class='pitch'>No entries match.</p>"}</div>
-    <p class="note">Prototype of the entry format (2026-12-29). Data: <code>.ea/docs/prototype/entries/</code>; project fields marked "synced from baton" are read from baton, not written in the entry.</p>`;
+        <div class="meta">${esc(e.area || "")} · added ${esc(e.added || "?")} · ${(e.tags || []).map((t) => "#" + esc(t)).join(" ")}</div>
+      </div>`;
+  const row = (e) => `<tr data-s="${e.slug}"><td>${esc(e.title)}</td><td><span class="kind k-${e.kind}">${e.kind}</span></td><td>${starsHtml(e.rating?.stars)}</td><td>${e.rating?.state ? STATE_LABEL[e.rating.state] : ""}</td><td class="pitch">${esc(e.rating?.note || e.pitch)}</td><td>${esc(e.added || "")}</td></tr>`;
+  app.innerHTML = `
+    <input class="search" id="q" placeholder="Search: title, pitch, my note, mechanisms, tags…" value="${esc(state.q)}">
+    <div class="chips">${KINDS.map(([k, l]) => `<span class="chip ${state.kind === k ? "on" : ""}" data-k="${k}">${l} ${counts[k]}</span>`).join("")}</div>
+    <div class="toolbar">
+      <select id="area"><option value="">All areas</option>${areas.map((a) => `<option ${state.area === a ? "selected" : ""}>${a}</option>`).join("")}</select>
+      <select id="stars"><option value="0">Any rating</option>${[5, 4, 3].map((n) => `<option value="${n}" ${state.stars == n ? "selected" : ""}>${"★".repeat(n)} and up</option>`).join("")}</select>
+      <select id="rstate"><option value="">Any state</option>${Object.entries(STATE_LABEL).map(([k, l]) => `<option value="${k}" ${state.rstate === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="sort">${[["added", "Newest"], ["stars", "My rating"], ["name", "Name"], ["related", "Most related"]].map(([k, l]) => `<option value="${k}" ${state.sort === k ? "selected" : ""}>Sort: ${l}</option>`).join("")}</select>
+      <span class="view chips" style="margin:0">${["cards", "list"].map((v) => `<span class="chip ${state.view === v ? "on" : ""}" data-v="${v}">${v === "cards" ? "Cards" : "List"}</span>`).join("")}</span>
+    </div>
+    <div class="chips" style="margin-top:0"><span class="facet">Tags</span>${topTags.map(([t, n]) => `<span class="chip tagchip ${state.tags.includes(t) ? "on" : ""}" data-t="${t}">#${t} ${n}</span>`).join("")}</div>
+    ${state.view === "cards" ? `<div class="grid">${items.map(card).join("") || "<p class='pitch'>No entries match.</p>"}</div>`
+      : `<table class="rows"><tr><th>Title</th><th>Kind</th><th>Rating</th><th>State</th><th>Note / pitch</th><th>Added</th></tr>${items.map(row).join("")}</table>`}
+    <p class="note">Prototype (2026-12-29). Icons: GitHub owner avatar; covers: the repo's GitHub social card, else a gradient generated from the slug. Rating = my stars + state + one-line reason (Douban style).</p>`;
   const qi = document.getElementById("q");
   qi.oninput = () => { state.q = qi.value; list(); const n = document.getElementById("q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
-  app.querySelectorAll(".chip").forEach((c) => (c.onclick = () => { state.kind = c.dataset.k; list(); }));
-  app.querySelectorAll(".card").forEach((c) => (c.onclick = () => (location.hash = c.dataset.s)));
+  for (const id of ["area", "stars", "rstate", "sort"]) document.getElementById(id).onchange = (ev) => { state[id] = id === "stars" ? +ev.target.value : ev.target.value; list(); };
+  app.querySelectorAll("[data-k]").forEach((c) => (c.onclick = () => { state.kind = c.dataset.k; list(); }));
+  app.querySelectorAll("[data-v]").forEach((c) => (c.onclick = () => { state.view = c.dataset.v; list(); }));
+  app.querySelectorAll("[data-t]").forEach((c) => (c.onclick = () => { const t = c.dataset.t; state.tags = state.tags.includes(t) ? state.tags.filter((x) => x !== t) : [...state.tags, t]; list(); }));
+  app.querySelectorAll("[data-s]").forEach((c) => (c.onclick = () => (location.hash = c.dataset.s)));
 }
 
 function sampleThreads(e) {
@@ -124,12 +165,14 @@ function page(slug) {
   const render = () => {
     app.innerHTML = `
       <div class="head">
+        <div class="cover" style="height:120px;margin:0 0 22px;border-radius:12px;background-image:${e.og ? `url('${e.og}'), ` : ""}${coverCss(e)}">${icon(e)}</div>
         <span class="kind k-${e.kind}">${e.kind}</span>
         <h1>${esc(e.title)}</h1>
         <div class="pitch">${esc(e.pitch)}</div>
         <div class="links">${(e.links || []).map((l) => `<a class="btn ${l.kind === "try" ? "try" : ""} ${l.private ? "private" : ""}" href="${esc(l.url)}" target="_blank" rel="noopener">${LINK_ICON[l.kind] || "↗"} ${esc(l.label)}${l.private ? ' <span class="lock">🔒 private</span>' : ""}</a>`).join("")}
           ${e.source ? `<a class="btn" href="https://baton.easonsi.site/projects/${esc(e.source.split(":")[1])}" target="_blank">◎ baton</a>` : ""}</div>
-        ${e.source && !e.source.startsWith("baton:") ? `<div class="synced">from ${esc(e.source)}${e.score ? ` · my score #${esc(e.score)}` : ""}</div>` : ""}
+        ${e.rating && (e.rating.stars || e.rating.note) ? `<div class="links" style="margin:4px 0">${starsHtml(e.rating.stars)} <span class="state">${STATE_LABEL[e.rating.state] || ""}</span> ${e.rating.note ? `<span class="rnote">“${esc(e.rating.note)}”</span>` : ""}</div>` : ""}
+        ${e.source && !e.source.startsWith("baton:") ? `<div class="synced">from ${esc(e.source)}</div>` : ""}
         ${b ? `<div class="synced">synced from baton · ${esc(b.status)} · ${esc(b.layer)} · ${esc(b.area)}${b.forge ? ` · forge ${Object.entries(b.forge).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}<br>${esc(b.summary)}</div>` : ""}
       </div>
       <div class="layout">

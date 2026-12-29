@@ -4,8 +4,10 @@ slug: folo
 title: Folo
 pitch: 从 RSS 阅读器转向 "AI RSS Reader"，带发现页
 status: active
-score: s3
 source: "quill:notes/inputs/input.md (prev.1)"
+area: reading
+added: 2026-08-12
+rating: {stars: 3, state: tried, note: "定位有点迷，参考数据源即可"}
 tags: [rss, reading]
 links:
   - {label: Web app, url: "https://app.folo.is/", kind: try}

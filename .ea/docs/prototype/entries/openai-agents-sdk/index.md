@@ -4,8 +4,10 @@ slug: openai-agents-sdk
 title: OpenAI Agents SDK
 pitch: 轻量的多 agent 工作流框架
 status: active
-score: s4
 source: "quill:notes/inputs/input.md (prev.1)"
+area: agent-infra
+added: 2026-08-10
+rating: {stars: 4, state: tried, note: "克制精巧，入门参照"}
 tags: [agent, framework]
 links:
   - {label: Repo, url: "https://github.com/openai/openai-agents-python", kind: repo}

@@ -4,8 +4,10 @@ slug: multica
 title: multica
 pitch: 把人和 AI agent 放进同一个团队：issue 看板、agent 小分队、自动执行
 status: active
-score: s4
 source: "quill:notes/inputs/input.md (prev.1)"
+area: agent-infra
+added: 2026-08-10
+rating: {stars: 4, state: tried, note: "issue + 小分队，但对个人太重；forge 刻意没走这条路"}
 tags: [agent, task-management, team]
 links:
   - {label: Repo, url: "https://github.com/multica-ai/multica", kind: repo}

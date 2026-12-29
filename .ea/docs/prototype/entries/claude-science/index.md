@@ -4,8 +4,10 @@ slug: claude-science
 title: Claude Science
 pitch: Anthropic 面向科研的产品：connector 和远程计算集群接入
 status: active
-score: s4
 source: "quill:notes/inputs/input.md"
+area: research
+added: 2026-09-01
+rating: {stars: 4, state: want, note: "看 connector 和远程集群的设计"}
 tags: [research, agent, connectors]
 links:
   - {label: Product, url: "https://claude.com/product/claude-science", kind: try}

@@ -5,6 +5,9 @@ title: forge
 pitch: 以 issue 文件为单位把活派给任意机器上的 coding agent，审核后关闭
 status: active
 source: baton:forge
+area: agent-infra
+added: 2026-10-27
+rating: {state: using}
 tags: [agent, workflow, issues]
 links:
   - {label: Board, url: "https://forge.easonsi.site", kind: board}

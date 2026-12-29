@@ -5,6 +5,9 @@ title: iris
 pitch: 浏览器侧边栏里的个人 AI 助手，顺便成为别的 agent 读取登录态页面的中继
 status: active
 source: baton:iris
+area: agent-infra
+added: 2026-10-24
+rating: {state: using}
 tags: [browser, extension, agent, relay]
 links:
   - {label: Releases, url: "https://github.com/Lightblues/iris/releases", kind: install}

@@ -5,6 +5,9 @@ title: sonar
 pitch: 一个给所有 agent 用的工具服务：一处注册，CLI / MCP / HTTP 三种入口同时可用
 status: active
 source: baton:sonar
+area: agent-infra
+added: 2026-10-23
+rating: {state: using}
 tags: [agent-tools, protocol, service]
 links:
   - {label: Console, url: "https://sonar.easonsi.site/app", kind: try}

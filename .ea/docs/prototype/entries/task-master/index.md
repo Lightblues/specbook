@@ -4,8 +4,10 @@ slug: task-master
 title: task-master（→ hamster）
 pitch: 嵌进 Cursor / Windsurf 等编辑器的 AI 任务管理：先写 PRD，再拆成任务驱动 agent
 status: archived
-score: s4
 source: "quill:notes/inputs/input.md (26w38)"
+area: agent-infra
+added: 2026-09-15
+rating: {stars: 4, state: dropped, note: "不再维护，但「从 PRD 拆任务」值得借"}
 tags: [agent, task-management, workflow]
 links:
   - {label: Repo, url: "https://github.com/eyaltoledano/claude-task-master", kind: repo}
