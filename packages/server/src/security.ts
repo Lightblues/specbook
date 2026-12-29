@@ -1,5 +1,5 @@
 // Who may call the server, and how demos are kept away from the app (specbook-004).
-// The rule is written out in .ea/docs/architecture.md §3F; keep the two in step.
+// The rule is written out in .ea/docs/platform.md (Access); keep the two in step.
 //
 //  - Loopback is the trust boundary on devcloud_cpu: a request from 127.0.0.1/::1 that carries no proxy or gate
 //    header is a local tool (the lead, agents, tests) and is let through.

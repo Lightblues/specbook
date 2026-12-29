@@ -562,7 +562,7 @@ export function createApp(opts: AppOptions) {
       };
       if (qa) headers["content-security-policy"] = QA_ARTIFACT_CSP;
       // On its own origin a demo is already apart from the app; an opaque sandbox there would make its own assets
-      // cross-site requests, which the gate's SameSite=Lax cookie does not reach (architecture.md §3F).
+      // cross-site requests, which the gate's SameSite=Lax cookie does not reach (platform.md, Access).
       else if (!(demoHost && isProxied(c) && servedHost(c) === demoHost)) headers["content-security-policy"] = DEMO_SANDBOX_CSP;
       return new Response(readFileSync(file), { headers });
     });

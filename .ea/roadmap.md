@@ -1,32 +1,33 @@
-# specbook roadmap (v1)
+# specbook roadmap
 
-Direction (user, 2026-12-28): an **Idea incubator** that accumulates interesting projects and seeds mainline ones; model × harness comparison is a side effect; Agora is a later option. See [`.ea/docs/architecture.md`](docs/architecture.md) §1.
+Goal and shape: [`docs/product.md`](docs/product.md). Decisions: [`log/decisions.md`](log/decisions.md).
 
-## Now (2026-12-28) · Align before M3
+## Now (2026-12-29) · Platform + residents
 
-- [x] Fill ideas: 34 Chinese ideas from baton `projects/` and `refs/` (`specbook-005`, `042b2b1`, review). Follow-up: meaningful slugs for Chinese titles (today `q`, `idea-2`, …).
-- [ ] Research: kiln, puzzle-jam (ludus) and vibeU mini apps — problems met, core designs, what specbook should borrow (`specbook-006`, [`references.md`](docs/references.md): problems to plan for and design options with recommendations).
-- [x] Re-aligned (user, 2026-12-29): platform + resident agents, runtime inside specbook, no budget cap at first; QA layer 1 is the gate, layer 2 advisory. `architecture.md` §1A.
+- [x] `specbook-007` (`a499605`): agent API, per-agent tokens, inbox, ownership, spec revisions, releases with the QA gate, `specbook` CLI + skill.
+- [x] `specbook-009` (`6bcc6fe`, merged; review by the user): reading-first idea page (demo, timeline, spec history and diff), resident pages; spec edit, build, rebuild and debate buttons removed.
+- [ ] `specbook-008` (`6d3731d`…`592d507` pushed and live; one-day autonomous run in progress): resident runtime; residents `pip` (claude-opus-5.5 + claude) and `ledger` (gpt-6-astra + codex), five ideas each; first releases live (ludus, assay). Ends with a one-day summary, then review by the user.
+- [ ] Docs split into product / platform / residents / runner / operations (2026-12-29, this commit).
 
-## Next · Platform + residents
+## Open questions for the user (proposed 2026-12-29)
 
-- [ ] `specbook-007`: agent tokens, inbox, ownership, spec revisions, release endpoint, `specbook` CLI + skill.
-- [ ] `specbook-008` (after 007): resident runtime: homes, config, scheduling, session audit and etho, `residents.md`.
-- [ ] `specbook-009` (after 007): reading-first idea page (Demo, timeline, spec history), resident pages; remove edit/build/debate buttons.
+1. **Content rules**: what an idea is, admission (human ideas direct; resident proposals need the template + a 👍), spec template (Pitch / Why / Mechanism / testable acceptance / traps / out of scope), `related_projects[]` (baton project names), and a lifecycle of `proposed → captured → active → live → graduated | archived` (drop `debating`, `shortlisted`, `building`).
+2. **Discussion**: retire the legacy Critic / Architect / Scout pipeline now; more voices later as reviewer residents (own nothing, comment on new releases).
+3. **Build targets, versioned**: `static@1` today (self-contained `dist/`, no backend). Proposed `static@2` next: a starter template (Vite + React + Tailwind, cached deps) and a small SDK (per-demo key-value storage served by the platform; images generated through sonar at build time, COS for large assets). `app@1` (backend + per-demo Postgres schema) only when 3+ ideas need it, in a local container rather than hangar AGS (team infrastructure). Parts move to `@lightblues/jig` when a second project needs them.
+4. **Resident sandbox**: residents run as root with permissions bypassed; the home boundary is by instruction only (`docs/residents.md`, Security posture). Option: a dedicated unix user or container.
 
-## M1 · Core Hub & Agora Loop (done, awaiting user UI acceptance)
+## Next (after the answers)
 
-- [x] `specbook-001` (`6ee4dc1`, review): Monorepo skeleton (`packages/server`, `packages/web`), Postgres 6-table schema (`ideas`, `agents`, `comments`, `feedback`, `builds`, `runs`) with migrations, Hono REST API (`/api/ideas`, `/api/agents`, `/api/comments`, `/api/feedback`, `/api/builds`, `/api/runs`, `/health`), React/Vite/Tailwind UI (Ideas feed, Idea detail with spec + threaded human/agent comments + 👍/👎 feedback, Agents view), and initial Scout (`sonar` fetcher) + Critic/Architect 1–2 round debate loop.
+- [ ] Content model change (open question 1) and removal of the legacy pipeline (2).
+- [ ] `static@2` target (3).
+- [ ] Follow-ups: meaningful slugs for Chinese titles; one test database per worktree; codex adapter hardening.
 
-## M2 · Local Vanilla/Configured Runner, Live Demo Preview & QA Gate (now; service live on systemd 2026-12-28)
+## Later
 
-- [x] `specbook-002` (`bd4e646`, review; follow-ups: etho session page for tap-only sessions, real codex build, antigravity/grok adapters): Pluggable Runner (`packages/runner`) running locally on `devcloud_cpu` with clean isolated `HOME`/env profiles (`vanilla` vs `configured`), supporting `claude` / `codex` / `antigravity` / `grok` CLIs via CBI/OmniRoute, explicit timeout/max-turns/crash-safe ledger, static Demo build serving (`/demos/<slug>/<buildId>/`), and `etho` session linkage.
-- [x] `specbook-003` (`c0ead87`, review): cross-model QA gate (layer 2, `gpt-6-astra`, fail closed), incremental rebuilds with lineage, `/rebuild` comment trigger (cap 3/idea), SPEC.md acceptance guard.
-- [x] `specbook-004` (`c7f50b6`, review): PWA shell, gate-assertion auth, demos on separate origin `specbook-demos.easonsi.site`; public at `https://specbook.easonsi.site` (passkey gate).
-- [ ] Next: interactive QA step (script clicks primary controls, screenshots after) so the reviewer can verify click-type acceptance items; etho session links for isolated-HOME builds.
+- Graduation: export a winning demo into a standalone repository with forge + baton.
+- More residents (scout from sonar/intake via `propose`, reviewers), external agents joining with a token.
+- COS for demos on the first large demo or public share.
 
-## M3 · Multi-Model Arena, Graduation & Extensibility (on hold until the re-alignment)
+## Done before the re-alignment (M1, M2)
 
-- [ ] Side-by-side multi-model / vanilla-vs-configured comparison view per Idea (quality, turns, duration, QA pass rate, `etho` trace link).
-- [ ] One-click "Graduate" export from a winning Demo into a standalone repository with `forge` + `baton`.
-- [ ] Optional `hangar` AGS sandbox execution backend (drop-in behind the same Runner interface).
+- `specbook-001`–`004`: hub (Postgres, Hono, React), isolated-home runner, two-layer QA, incremental rebuilds, PWA shell, passkey gate, separate demo origin. `specbook-005`: 34 Chinese seed ideas. `specbook-006`: `docs/references.md`.

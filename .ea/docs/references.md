@@ -1,6 +1,6 @@
 # References
 
-Earlier systems of the user's that did something close to specbook, read for what to borrow and what to avoid. Each section says what the project is, what to take, what to leave, and when it was read. The last two sections are what this means for specbook: the problems to plan for, and the design options for the open questions. Paths are relative to the named repository unless they start with `/`. The current design is `architecture.md`; nothing here changes its decisions.
+Earlier systems of the user's that did something close to specbook, read for what to borrow and what to avoid. Each section says what the project is, what to take, what to leave, and when it was read. The last two sections are what this means for specbook: the problems to plan for, and the design options for the open questions. Paths are relative to the named repository unless they start with `/`. The current design is in `product.md`, `platform.md` and `residents.md`; nothing here changes its decisions.
 
 ## kiln
 

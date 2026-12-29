@@ -117,7 +117,7 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE INDEX IF NOT EXISTS builds_parent_idx ON builds (parent_build_id) WHERE parent_build_id IS NOT NULL;
 
--- specbook-007: platform + resident agents (architecture.md §1A).
+-- specbook-007: platform + resident agents (platform.md).
 -- Residents are agents with role `resident`; ideas may be `proposed` by a resident before a human 👍.
 ALTER TABLE agents DROP CONSTRAINT IF EXISTS agents_role_check;
 ALTER TABLE agents ADD CONSTRAINT agents_role_check CHECK (role IN ('scout','critic','architect','builder','qa','resident'));

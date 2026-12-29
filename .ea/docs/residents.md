@@ -113,6 +113,10 @@ home is deleted before collecting so a resident cannot redirect the collector.
 
 Find them: `etho ls --tag specbook`, `etho ls --tag resident:pip`, or the etho link on the run page.
 
+## Code, API and environment
+
+`packages/server/src/residents/`: `config.ts` (resident files in `residents/<slug>.md` → `agents` role `resident`, `owns` assigned only while unowned), `schedule.ts` (pure `decide()`: running → disabled → backoff → stuck → capped → inbox (debounced) → daily → cooldown), `home.ts` (home under `SPECBOOK_RESIDENTS_DIR`), `etho.ts` (upload + tag), `runtime.ts` (`ResidentRuntime`: 60 s tick, sessions as `runs kind=session` with `meta` {trigger, inbox, failure, turns, etho}). API: `GET /api/residents`, `GET /api/residents/:slug` (status, 7-day spend, last 50 sessions), `POST /api/residents/:slug/wake|stop`, `POST /api/residents/sync`. CLI gained `specbook check <dist>`. Env: `SPECBOOK_RESIDENTS` (`off` disables), `SPECBOOK_RESIDENTS_DIR` (default `/data/specbook/residents`), `SPECBOOK_RESIDENTS_CONFIG` (default repo `residents/`), `SPECBOOK_RESIDENT_TIMEOUT_MS` (40 min), `SPECBOOK_RESIDENT_MAX_TURNS` (200), `SPECBOOK_RESIDENT_DEBOUNCE_MS` (10 min), `SPECBOOK_RESIDENT_MAX_WAKES` (12/day), `SPECBOOK_RESIDENT_DAILY_UTC` (`01:00`, `off`), `SPECBOOK_RESIDENT_CONCURRENCY` (2), `SPECBOOK_ETHO_KEY` (etho `read` key bound to devcloud_cpu), `ETHO_URL`, `ETHO_MACHINE`. Operating notes and lessons: `.ea/docs/residents.md`.
+
 ## Security posture (known limit)
 
 Residents run as root on devcloud_cpu with `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox`.

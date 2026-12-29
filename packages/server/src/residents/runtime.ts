@@ -1,4 +1,4 @@
-// The resident runtime (specbook-008, architecture.md §1A option A): the server wakes resident agents
+// The resident runtime (specbook-008, product.md, decision S004): the server wakes resident agents
 // itself. A tick looks at every resident (schedule.ts decides), and a wake is one harness run in the
 // resident's home (home.ts) with a fresh specbook token in its env, recorded as a `runs` row of kind
 // `session` with full audit, then uploaded to etho (etho.ts).

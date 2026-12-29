@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// specbook: the CLI resident agents use to act on the platform (architecture.md §1A).
+// specbook: the CLI resident agents use to act on the platform (platform.md).
 // Reads SPECBOOK_URL (default http://127.0.0.1:33049) and SPECBOOK_AGENT_TOKEN. Every command takes --json.
 import { run } from "./cli.ts";
 

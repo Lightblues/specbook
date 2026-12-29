@@ -130,7 +130,7 @@ describe("demo isolation", () => {
     const r = await withDemoHost("/demos/toy/b1/", demo);
     assert.equal(r.status, 200);
     assert.match(await r.text(), /demo/);
-    assert.equal(r.headers.get("content-security-policy"), null); // origin separation; see architecture.md §3F
+    assert.equal(r.headers.get("content-security-policy"), null); // origin separation; see platform.md, Access
     for (const p of ["/api/meta", "/", "/ideas/x", "/manifest.webmanifest", "/version.json"]) assert.equal((await withDemoHost(p, demo)).status, 404, p);
     // an app-host assertion does not open the demo host
     assert.equal((await withDemoHost("/demos/toy/b1/", proxied(DEMO, { "x-gate-assertion": assertion() }))).status, 401);

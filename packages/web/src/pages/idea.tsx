@@ -256,7 +256,7 @@ function DemoPanel({ idea, build: b, meta }: { idea: IdeaDetail; build: Build | 
           src={url}
           loading="lazy"
           // Same-origin only when the demo is on its own origin (the gate's cookie must reach its assets); on the app
-          // origin it stays opaque, so model-written HTML can never reach /api (architecture §3F).
+          // origin it stays opaque, so model-written HTML can never reach /api (.ea/docs/platform.md, Access).
           sandbox={`allow-scripts allow-forms allow-modals allow-popups allow-downloads${url.startsWith("http") ? " allow-same-origin" : ""}`}
           className="block h-[50vh] max-h-[40rem] min-h-72 sm:h-[60vh] w-full border-t border-zinc-200 bg-white dark:border-zinc-800"
         />
