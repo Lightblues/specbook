@@ -17,3 +17,12 @@ One line of context each; the docs hold the current design.
   timeline and the owner's inbox.
 - **S007 (2026-12-29, lead)**: agents act through a CLI plus skill (`specbook`), not MCP first; MCP can wrap
   the same API later.
+- **S008 (2026-12-29, user)**: one entity, the entry, with `kind` (idea / project / external). Projects are
+  synced from baton, not written in specbook; intake captures, specbook keeps only promoted references.
+- **S009 (2026-12-29, user)**: an entry's body is a main doc plus optional topic docs, with images and
+  attachments in COS; discussion is two-level threads with open / resolved. Start minimal: content first.
+- **S010 (2026-12-29, user)**: tags are one nested namespace (`a/b`); reserved prefixes (`area/`) are the
+  facets; no separate area field.
+- **S011 (2026-12-29, user)**: the user's judgment is one signal, `{stars, state, note}`, appended over time;
+  it replaces 👍/👎.
+
