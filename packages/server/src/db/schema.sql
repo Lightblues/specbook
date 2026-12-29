@@ -130,7 +130,7 @@ CREATE INDEX IF NOT EXISTS ideas_owner_idx ON ideas (owner_agent_id) WHERE owner
 ALTER TABLE builds DROP CONSTRAINT IF EXISTS builds_trigger_check;
 ALTER TABLE builds ADD CONSTRAINT builds_trigger_check CHECK (trigger IN ('manual','rebuild','comment','agent','release'));
 ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
-ALTER TABLE runs ADD CONSTRAINT runs_kind_check CHECK (kind IN ('reflect','gather','debate','build','qa','release'));
+ALTER TABLE runs ADD CONSTRAINT runs_kind_check CHECK (kind IN ('reflect','gather','debate','build','qa','release','session')); -- 'session' since specbook-008
 
 -- One bearer token per agent (or several during a rotation). Only the SHA-256 of the token is stored.
 CREATE TABLE IF NOT EXISTS agent_tokens (
@@ -187,7 +187,5 @@ CREATE INDEX IF NOT EXISTS agent_actions_agent_idx ON agent_actions (agent_id, c
 
 -- specbook-008: resident runtime. A resident's wake is a `runs` row of kind `session`; `meta` holds the
 -- trigger, the inbox events it was woken for, the failure class and the etho upload state.
-ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
-ALTER TABLE runs ADD CONSTRAINT runs_kind_check CHECK (kind IN ('reflect','gather','debate','build','qa','release','session'));
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS meta jsonb NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS runs_agent_kind_idx ON runs (agent_id, kind, started_at DESC);
