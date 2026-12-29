@@ -99,7 +99,7 @@ export class BuildExecutor {
     );
     await this.db.query(
       `UPDATE runs SET status = 'failed', summary = coalesce(summary, 'server restarted during the build'), finished_at = now()
-       WHERE kind IN ('build','qa') AND status = 'running' AND build_id IS NOT NULL`,
+       WHERE kind IN ('build','qa','release') AND status = 'running' AND build_id IS NOT NULL`,
     );
     const queued = await this.db.query<{ id: string }>(`SELECT id FROM builds WHERE status = 'queued' ORDER BY created_at`);
     for (const r of queued.rows) this.enqueue(r.id);
@@ -273,71 +273,18 @@ export class BuildExecutor {
 
   /** Runs the cross-model review and records it as a `runs` row of kind `qa`. */
   private async review(b: BuildRow, result: BuildResult, signal: AbortSignal): Promise<ReviewReport> {
-    const qa = await this.db.query<QaAgentRow>(
-      `SELECT id, slug, model, system_prompt FROM agents WHERE role = 'qa' AND enabled ORDER BY created_at LIMIT 1`,
-    );
-    const agent = qa.rows[0] ?? null;
-    const started = Date.now();
-    const runRow = await this.db.query<{ id: string }>(
-      `INSERT INTO runs (agent_id, idea_id, build_id, kind, status, model, harness, profile)
-       VALUES ($1,$2,$3,'qa','running',$4,'llm','vanilla') RETURNING id`,
-      [agent?.id ?? null, b.idea_id, b.id, agent?.model ?? null],
-    );
-    const runId = runRow.rows[0].id;
-    let rep: ReviewReport;
-    try {
-      rep = await crossModelReview({
-        llm: this.llm,
-        qaAgent: agent,
-        builderModel: b.model,
-        runDir: result.runDir,
-        smoke: result.qa!,
-        changeRequest: b.parent_build_id ? b.rebuild_instructions : null,
-        fallbacks: this.qaFallbacks,
-        signal,
-      });
-    } catch (e) {
-      rep = {
-        status: "error",
-        pass: false,
-        reason: `review threw: ${(e as Error).message}`,
-        qa_agent: agent?.slug ?? null,
-        model: null,
-        model_choice: null,
-        builder_model: b.model,
-        verdict: null,
-        raw_reply: null,
-        tokens: null,
-        cost_usd: null,
-        request_id: null,
-        duration_ms: Date.now() - started,
-        checked_at: new Date().toISOString(),
-      };
-    }
-    // A review that produced a verdict (pass or fail) is a succeeded run; the verdict is in the summary.
-    const status = signal.aborted ? "stopped" : rep.status === "error" ? "failed" : "succeeded";
-    const v = rep.verdict;
-    const summary =
-      rep.status === "passed" || rep.status === "failed"
-        ? `${rep.status === "passed" ? "PASS" : "FAIL"} (${v!.blockers.length} blockers, ${v!.majors.length} majors) ${v!.summary}`
-        : `${rep.status}: ${rep.reason ?? ""}`;
-    await this.db.query(
-      `UPDATE runs SET status = $2, summary = $3, model = coalesce($4, model), tokens = $5, cost_usd = $6, duration_ms = $7,
-         log_path = $8, etho_session_id = $9, finished_at = now() WHERE id = $1`,
-      [
-        runId,
-        status,
-        summary.slice(0, 2000),
-        rep.model,
-        rep.tokens,
-        rep.cost_usd,
-        rep.duration_ms,
-        result.runDir ? join(result.runDir, "qa", "review.json") : null,
-        rep.request_id,
-      ],
-    );
-    if (rep.model_choice?.fallback) this.log(`build ${b.id}: QA model fallback: ${rep.model_choice.reason}`);
-    return rep;
+    return reviewBuild(this.db, {
+      llm: this.llm,
+      qaFallbacks: this.qaFallbacks,
+      ideaId: b.idea_id,
+      buildId: b.id,
+      builderModel: b.model,
+      runDir: result.runDir,
+      smoke: result.qa!,
+      changeRequest: b.parent_build_id ? b.rebuild_instructions : null,
+      signal,
+      log: this.log,
+    });
   }
 
   private async finish(buildId: string, runId: string, ideaId: string, r: BuildResult, gate: GateReport) {
@@ -383,6 +330,93 @@ export class BuildExecutor {
     const { rows } = await this.db.query<{ idea_id: string }>(`SELECT idea_id FROM builds WHERE id = $1`, [buildId]);
     if (rows[0]) await setIdeaStatusAfterBuild(this.db, rows[0].idea_id);
   }
+}
+
+export interface ReviewBuildInput {
+  llm: Llm | null;
+  qaFallbacks?: string[];
+  ideaId: string;
+  buildId: string;
+  builderModel: string;
+  /** <runsDir>/<slug>/<buildId>/ with SPEC.md and qa/ */
+  runDir: string;
+  smoke: QaReport;
+  changeRequest: string | null;
+  signal?: AbortSignal;
+  log?: (msg: string) => void;
+}
+
+/**
+ * Layer 2 for one build: picks the first enabled QA agent, runs the cross-model review and records it as a
+ * `runs` row of kind `qa` (model actually used, tokens, cost, duration, request id). Never throws for a review
+ * failure: an exception becomes an `error` report. Shared by the executor (gate) and releases (advisory).
+ */
+export async function reviewBuild(db: Db, i: ReviewBuildInput): Promise<ReviewReport & { qa_agent_id: string | null }> {
+  const qa = await db.query<QaAgentRow>(
+    `SELECT id, slug, model, system_prompt FROM agents WHERE role = 'qa' AND enabled ORDER BY created_at LIMIT 1`,
+  );
+  const agent = qa.rows[0] ?? null;
+  const started = Date.now();
+  const runRow = await db.query<{ id: string }>(
+    `INSERT INTO runs (agent_id, idea_id, build_id, kind, status, model, harness, profile)
+     VALUES ($1,$2,$3,'qa','running',$4,'llm','vanilla') RETURNING id`,
+    [agent?.id ?? null, i.ideaId, i.buildId, agent?.model ?? null],
+  );
+  const runId = runRow.rows[0].id;
+  let rep: ReviewReport;
+  try {
+    rep = await crossModelReview({
+      llm: i.llm,
+      qaAgent: agent,
+      builderModel: i.builderModel,
+      runDir: i.runDir,
+      smoke: i.smoke,
+      changeRequest: i.changeRequest,
+      fallbacks: i.qaFallbacks,
+      signal: i.signal,
+    });
+  } catch (e) {
+    rep = {
+      status: "error",
+      pass: false,
+      reason: `review threw: ${(e as Error).message}`,
+      qa_agent: agent?.slug ?? null,
+      model: null,
+      model_choice: null,
+      builder_model: i.builderModel,
+      verdict: null,
+      raw_reply: null,
+      tokens: null,
+      cost_usd: null,
+      request_id: null,
+      duration_ms: Date.now() - started,
+      checked_at: new Date().toISOString(),
+    };
+  }
+  // A review that produced a verdict (pass or fail) is a succeeded run; the verdict is in the summary.
+  const status = i.signal?.aborted ? "stopped" : rep.status === "error" ? "failed" : "succeeded";
+  const v = rep.verdict;
+  const summary =
+    rep.status === "passed" || rep.status === "failed"
+      ? `${rep.status === "passed" ? "PASS" : "FAIL"} (${v!.blockers.length} blockers, ${v!.majors.length} majors) ${v!.summary}`
+      : `${rep.status}: ${rep.reason ?? ""}`;
+  await db.query(
+    `UPDATE runs SET status = $2, summary = $3, model = coalesce($4, model), tokens = $5, cost_usd = $6, duration_ms = $7,
+       log_path = $8, etho_session_id = $9, finished_at = now() WHERE id = $1`,
+    [
+      runId,
+      status,
+      summary.slice(0, 2000),
+      rep.model,
+      rep.tokens,
+      rep.cost_usd,
+      rep.duration_ms,
+      i.runDir ? join(i.runDir, "qa", "review.json") : null,
+      rep.request_id,
+    ],
+  );
+  if (rep.model_choice?.fallback) i.log?.(`build ${i.buildId}: QA model fallback: ${rep.model_choice.reason}`);
+  return { ...rep, qa_agent_id: agent?.id ?? null };
 }
 
 function failedResult(summary: string): BuildResult {
@@ -436,7 +470,7 @@ export function parentFeedback(report: Partial<GateReport> | null): string[] {
  * build of it is live, else `shortlisted` (the idea itself did not fail; that build did).
  * Ideas already `graduated` or `archived` keep their status.
  */
-async function setIdeaStatusAfterBuild(q: Pick<Db, "query">, ideaId: string) {
+export async function setIdeaStatusAfterBuild(q: Pick<Db, "query">, ideaId: string) {
   await q.query(
     `UPDATE ideas SET updated_at = now(), status = CASE
        WHEN EXISTS (SELECT 1 FROM builds WHERE idea_id = $1 AND status IN ('queued','running','qa')) THEN 'building'

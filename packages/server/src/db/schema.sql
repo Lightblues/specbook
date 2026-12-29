@@ -116,3 +116,71 @@ DO $$ BEGIN
   ALTER TABLE builds ADD CONSTRAINT builds_trigger_check CHECK (trigger IN ('manual','rebuild','comment','agent'));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE INDEX IF NOT EXISTS builds_parent_idx ON builds (parent_build_id) WHERE parent_build_id IS NOT NULL;
+
+-- specbook-007: platform + resident agents (architecture.md §1A).
+-- Residents are agents with role `resident`; ideas may be `proposed` by a resident before a human 👍.
+ALTER TABLE agents DROP CONSTRAINT IF EXISTS agents_role_check;
+ALTER TABLE agents ADD CONSTRAINT agents_role_check CHECK (role IN ('scout','critic','architect','builder','qa','resident'));
+ALTER TABLE ideas DROP CONSTRAINT IF EXISTS ideas_status_check;
+ALTER TABLE ideas ADD CONSTRAINT ideas_status_check
+  CHECK (status IN ('proposed','captured','debating','shortlisted','building','live','graduated','archived'));
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS owner_agent_id uuid REFERENCES agents(id) ON DELETE SET NULL;
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS proposed_by_agent_id uuid REFERENCES agents(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS ideas_owner_idx ON ideas (owner_agent_id) WHERE owner_agent_id IS NOT NULL;
+ALTER TABLE builds DROP CONSTRAINT IF EXISTS builds_trigger_check;
+ALTER TABLE builds ADD CONSTRAINT builds_trigger_check CHECK (trigger IN ('manual','rebuild','comment','agent','release'));
+ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
+ALTER TABLE runs ADD CONSTRAINT runs_kind_check CHECK (kind IN ('reflect','gather','debate','build','qa','release'));
+
+-- One bearer token per agent (or several during a rotation). Only the SHA-256 of the token is stored.
+CREATE TABLE IF NOT EXISTS agent_tokens (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  agent_id     uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  name         text NOT NULL DEFAULT '',
+  token_hash   text NOT NULL UNIQUE,
+  prefix       text NOT NULL,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz,
+  revoked_at   timestamptz
+);
+CREATE INDEX IF NOT EXISTS agent_tokens_agent_idx ON agent_tokens (agent_id);
+
+-- Every spec write is a revision; the current spec stays in ideas.spec_md.
+CREATE TABLE IF NOT EXISTS spec_revisions (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  idea_id     uuid NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+  author_type text NOT NULL CHECK (author_type IN ('human','agent')),
+  agent_id    uuid REFERENCES agents(id) ON DELETE SET NULL,
+  body_md     text NOT NULL,
+  note        text NOT NULL DEFAULT '',
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS spec_revisions_idea_idx ON spec_revisions (idea_id, created_at DESC);
+
+-- An agent's inbox: things that happened on its ideas. The wake signal and its to-do list.
+CREATE TABLE IF NOT EXISTS inbox_events (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  agent_id   uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  idea_id    uuid REFERENCES ideas(id) ON DELETE CASCADE,
+  kind       text NOT NULL CHECK (kind IN ('comment','mention','feedback','review','proposal_approved','owner_assigned')),
+  ref        text,
+  actor      text NOT NULL DEFAULT 'human',
+  summary    text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  read_at    timestamptz
+);
+CREATE INDEX IF NOT EXISTS inbox_events_agent_idx ON inbox_events (agent_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS inbox_events_unread_idx ON inbox_events (agent_id) WHERE read_at IS NULL;
+
+-- Audit of every write an agent makes through the agent API (comment, spec_update, release, propose, claim, unclaim).
+CREATE TABLE IF NOT EXISTS agent_actions (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  agent_id   uuid REFERENCES agents(id) ON DELETE SET NULL,
+  token_id   uuid REFERENCES agent_tokens(id) ON DELETE SET NULL,
+  idea_id    uuid REFERENCES ideas(id) ON DELETE SET NULL,
+  action     text NOT NULL,
+  ref        text,
+  detail     jsonb NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_actions_agent_idx ON agent_actions (agent_id, created_at DESC);

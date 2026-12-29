@@ -1,6 +1,8 @@
+export type HttpStatus = 400 | 401 | 403 | 404 | 409 | 413 | 422 | 503;
+
 export class HttpError extends Error {
-  status: 400 | 404 | 409 | 503;
-  constructor(status: 400 | 404 | 409 | 503, message: string) {
+  status: HttpStatus;
+  constructor(status: HttpStatus, message: string) {
     super(message);
     this.status = status;
   }

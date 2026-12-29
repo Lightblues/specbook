@@ -56,6 +56,18 @@ export interface QaViewport {
   console_errors: string[];
   page_errors: string[];
   failed_requests: string[];
+  /** Click-through of the primary controls (desktop only); errors raised by a click are in the lists above too. */
+  click_through?: ClickThrough;
+}
+
+export interface ClickThrough {
+  /** Visible, enabled controls found (buttons, role=button/tab, in-page links, checkboxes, radios, selects). */
+  found: number;
+  clicked: number;
+  /** Controls Playwright could not click (covered, detached); not a failure by itself. */
+  skipped: string[];
+  /** Console errors and uncaught exceptions that appeared during the click-through, with the control that caused them. */
+  errors: string[];
 }
 
 export interface QaReport {

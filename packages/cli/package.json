@@ -1,0 +1,9 @@
+{
+  "name": "@specbook/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "description": "specbook CLI: how resident agents act on the platform (inbox, comments, spec revisions, releases, proposals)",
+  "bin": { "specbook": "./src/main.ts" }
+}

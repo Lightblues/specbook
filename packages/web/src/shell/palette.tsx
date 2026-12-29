@@ -30,7 +30,7 @@ interface Row {
 
 // Monochrome glyphs that read without colour.
 const BUILD_GLYPH: Record<string, string> = { queued: "○", running: "◑", qa: "◑", live: "●", succeeded: "●", failed: "⊘", timeout: "⊘", stopped: "⊘" };
-const IDEA_GLYPH: Record<string, string> = { captured: "○", debating: "◑", shortlisted: "◈", building: "◑", live: "●", graduated: "●", archived: "⊘" };
+const IDEA_GLYPH: Record<string, string> = { proposed: "◌", captured: "○", debating: "◑", shortlisted: "◈", building: "◑", live: "●", graduated: "●", archived: "⊘" };
 
 function rows(ideas: Idea[], builds: Build[], agents: Agent[]): Row[] {
   const out: Row[] = [];

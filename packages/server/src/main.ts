@@ -7,6 +7,7 @@ import { createApp } from "./app.ts";
 import { BuildExecutor } from "./executor.ts";
 import { migrate, openDb, seedAgents } from "./db/index.ts";
 import { omniRouterLlm } from "./llm.ts";
+import { ReleaseService } from "./release.ts";
 import { sonarClient } from "./sonar.ts";
 
 const env = process.env;
@@ -43,6 +44,10 @@ if (executor) {
   if (r.failed || r.requeued) console.log(`builds recovered: ${r.failed} marked failed, ${r.requeued} re-queued`);
 } else console.log("no runner key (SPECBOOK_RUNNER_API_KEY / OMNIROUTER_API_KEY): builds are queued but not executed");
 
+const qaFallbacks = env.SPECBOOK_QA_FALLBACK_MODELS ? env.SPECBOOK_QA_FALLBACK_MODELS.split(",").map((m) => m.trim()).filter(Boolean) : undefined;
+// Agent releases: layer 1 (smoke + click-through) gates, layer 2 (cross-model review) is advisory.
+const releases = new ReleaseService({ db, runsDir, llm, qaFallbacks, log: (m) => console.log(m) });
+
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 let commit: string | null = null;
 try {
@@ -61,6 +66,7 @@ const app = createApp({
   webDist: env.SPECBOOK_WEB_DIST ?? fileURLToPath(new URL("../../web/dist", import.meta.url)),
   runsDir,
   executor,
+  releases,
   autoRebuildCap: env.SPECBOOK_AUTO_REBUILD_CAP ? Number(env.SPECBOOK_AUTO_REBUILD_CAP) : undefined,
   security: {
     gatePublicKey: gateKeys.length ? gateKeys : null,
@@ -76,7 +82,7 @@ const server = serve({ fetch: app.fetch, port, hostname }, (info) => console.log
 
 const stop = () => {
   server.close();
-  void (executor?.shutdown() ?? Promise.resolve())
+  void Promise.all([executor?.shutdown(), releases.idle()])
     .then(() => db.end())
     .finally(() => process.exit(0));
 };

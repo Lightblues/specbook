@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ETHO_URL, type IdeaStatus } from "./lib/api.ts";
 
 const STATUS_STYLE: Record<IdeaStatus, string> = {
+  proposed: "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300",
   captured: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
   debating: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
   shortlisted: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300",

@@ -2,9 +2,9 @@
 import type { Db } from "./db/index.ts";
 import { HttpError, slugify, UUID_RE } from "./util.ts";
 
-export const IDEA_STATUSES = ["captured", "debating", "shortlisted", "building", "live", "graduated", "archived"] as const;
+export const IDEA_STATUSES = ["proposed", "captured", "debating", "shortlisted", "building", "live", "graduated", "archived"] as const;
 export const SOURCE_KINDS = ["human", "github", "ph", "yc", "reddit", "intake", "web"] as const;
-export const ROLES = ["scout", "critic", "architect", "builder", "qa"] as const;
+export const ROLES = ["scout", "critic", "architect", "builder", "qa", "resident"] as const;
 export const HARNESSES = ["claude", "codex", "antigravity", "grok", "script"] as const;
 export const PROFILES = ["vanilla", "configured"] as const;
 
@@ -21,6 +21,8 @@ export interface Idea {
   status: IdeaStatus;
   score: number;
   tags: string[];
+  owner_agent_id: string | null;
+  proposed_by_agent_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -188,7 +190,7 @@ export async function ideaDetail(db: Db, idOrSlug: string) {
 
 export async function listAgents(db: Db): Promise<Agent[]> {
   const { rows } = await db.query<Agent>(
-    `SELECT * FROM agents ORDER BY array_position(ARRAY['scout','critic','architect','builder','qa'], role), slug`,
+    `SELECT * FROM agents ORDER BY array_position(ARRAY['scout','critic','architect','builder','qa','resident'], role), slug`,
   );
   return rows;
 }

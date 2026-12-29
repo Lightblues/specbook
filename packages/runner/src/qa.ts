@@ -5,7 +5,50 @@ import { join } from "node:path";
 import { chromium, type Browser } from "playwright";
 import { decodePng, pixelStats } from "./png.ts";
 import { serveDir } from "./static.ts";
-import type { QaReport, QaViewport } from "./types.ts";
+import type { Page } from "playwright";
+import type { ClickThrough, QaReport, QaViewport } from "./types.ts";
+
+/** Primary controls a user would try first. External links are left out (they are blocked anyway). */
+const CONTROLS =
+  "button, [role=button], [role=tab], [role=switch], [role=checkbox], input[type=button], input[type=submit], input[type=checkbox], input[type=radio], a[href^='#'], summary";
+
+/**
+ * Clicks each visible, enabled primary control once (in document order, up to `max`), waiting briefly after
+ * each, and attributes any console error or uncaught exception to the control that raised it. A demo whose
+ * buttons throw fails the gate even when its first paint looks fine.
+ */
+async function clickThrough(page: Page, v: QaViewport, max: number, origin: string): Promise<ClickThrough> {
+  const ct: ClickThrough = { found: 0, clicked: 0, skipped: [], errors: [] };
+  const all = await page.locator(CONTROLS).all();
+  const targets: { label: string; index: number }[] = [];
+  for (let i = 0; i < all.length && targets.length < max; i++) {
+    const el = all[i];
+    if (!(await el.isVisible().catch(() => false)) || !(await el.isEnabled().catch(() => false))) continue;
+    const label = ((await el.getAttribute("aria-label").catch(() => null)) || (await el.innerText().catch(() => "")) || (await el.evaluate((e) => e.tagName.toLowerCase()).catch(() => "control")))
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 60);
+    targets.push({ label, index: i });
+  }
+  ct.found = targets.length;
+  for (const t of targets) {
+    const ce = v.console_errors.length;
+    const pe = v.page_errors.length;
+    try {
+      // Re-resolve by index: an earlier click may have re-rendered the page.
+      await page.locator(CONTROLS).nth(t.index).click({ timeout: 1500, noWaitAfter: true });
+      ct.clicked++;
+    } catch (e) {
+      ct.skipped.push(`${t.label || "control"}: ${(e as Error).message.split("\n")[0].slice(0, 120)}`);
+    }
+    await page.waitForTimeout(150);
+    const fresh = [...v.page_errors.slice(pe), ...v.console_errors.slice(ce)];
+    if (fresh.length) ct.errors.push(`clicking "${t.label || "control"}": ${fresh[0]}`);
+    // A click that navigated off the demo ends the walk.
+    if (!page.url().startsWith(origin)) break;
+  }
+  return ct;
+}
 
 export const VIEWPORTS = [
   { name: "desktop", width: 1280, height: 800 },
@@ -21,6 +64,8 @@ export interface QaOptions {
   minDistinctColors?: number;
   /** Time after `load` for client-side rendering to settle. */
   settleMs?: number;
+  /** Click through up to this many primary controls on desktop after the screenshot (default 12; 0 turns it off). */
+  maxClicks?: number;
   /** Reuse a browser (tests); otherwise one is launched and closed. */
   browser?: Browser;
 }
@@ -127,6 +172,8 @@ export async function runQa(opts: QaOptions): Promise<QaReport> {
         const stats = pixelStats(decodePng(png));
         v.pixel_stddev = Math.round(stats.stddev * 100) / 100;
         v.distinct_colors = stats.distinctColors;
+        const maxClicks = opts.maxClicks ?? 12;
+        if (vp.name === "desktop" && maxClicks > 0) v.click_through = await clickThrough(page, v, maxClicks, origin);
       } catch (e) {
         report.failures.push(`${vp.name}: load failed: ${(e as Error).message.split("\n")[0]}`);
       } finally {
@@ -134,6 +181,7 @@ export async function runQa(opts: QaOptions): Promise<QaReport> {
       }
       const f = (msg: string) => report.failures.push(`${vp.name}: ${msg}`);
       if (v.status !== 200) f(`HTTP status ${v.status ?? "none"} (want 200)`);
+      if (v.click_through?.errors.length) f(`click-through: ${v.click_through.errors.length} control(s) raised errors: ${v.click_through.errors[0]}`);
       if (v.console_errors.length) f(`${v.console_errors.length} console.error: ${v.console_errors[0]}`);
       if (v.page_errors.length) f(`${v.page_errors.length} uncaught page error: ${v.page_errors[0]}`);
       if (v.failed_requests.length) f(`${v.failed_requests.length} failed request: ${v.failed_requests[0]}`);

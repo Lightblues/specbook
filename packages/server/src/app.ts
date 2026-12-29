@@ -14,7 +14,6 @@ import {
   findIdea,
   HARNESSES,
   IDEA_STATUSES,
-  ideaDetail,
   listAgents,
   listBuilds,
   listIdeas,
@@ -30,6 +29,9 @@ import {
   updateAgent,
   updateIdea,
 } from "./store.ts";
+import { agentApi } from "./agent-api.ts";
+import { addSpecRevision, createAgentToken, fanOutComment, fanOutFeedback, ideaWithTimeline, listAgentTokens, revokeAgentToken, setOwner } from "./platform.ts";
+import type { ReleaseService } from "./release.ts";
 import { DEMO_SANDBOX_CSP, demoHostOf, gateAuth, isProxied, QA_ARTIFACT_CSP, servedHost, type SecurityOptions } from "./security.ts";
 import { HttpError, UUID_RE } from "./util.ts";
 
@@ -62,6 +64,8 @@ export interface AppOptions extends AgoraDeps {
   autoRebuildCap?: number;
   /** Gate assertion, app host and demo origin (security.ts). */
   security?: SecurityOptions;
+  /** Agent releases (upload, layer-1 gate, advisory review). Without one, `release` answers 503. */
+  releases?: ReleaseService | null;
   /** What /health and /api/version report about the server. */
   server?: { version: string; commit: string | null; startedAt: string };
 }
@@ -223,21 +227,26 @@ export function createApp(opts: AppOptions) {
     return c.json(idea, 201);
   });
 
-  app.get("/api/ideas/:idOrSlug", async (c) => c.json(await ideaDetail(db, c.req.param("idOrSlug"))));
+  app.get("/api/ideas/:idOrSlug", async (c) => c.json(await ideaWithTimeline(db, c.req.param("idOrSlug"))));
 
   app.patch("/api/ideas/:idOrSlug", async (c) => {
     const b = await body(c);
     const title = str(b, "title", { max: 200 });
     if (title !== undefined && !title.trim()) throw new HttpError(400, "title must not be empty");
+    const specMd = str(b, "spec_md", { max: 100_000 });
+    const before = specMd === undefined ? null : await findIdea(db, c.req.param("idOrSlug"));
     const idea = await updateIdea(db, c.req.param("idOrSlug"), {
       title: title?.trim(),
       summary: str(b, "summary", { max: 2000 }),
       source_url: url(b, "source_url"),
       source_kind: oneOf(b, "source_kind", SOURCE_KINDS),
-      spec_md: str(b, "spec_md", { max: 100_000 }),
+      spec_md: specMd,
       status: oneOf(b, "status", IDEA_STATUSES),
       tags: tags(b),
     });
+    // Every spec write is a revision (§1A); a human edit records itself as one too.
+    if (before && specMd !== before.spec_md)
+      await addSpecRevision(db, idea.id, { author_type: "human", body_md: specMd!, note: str(b, "note", { max: 500 }) ?? "edited by human" });
     return c.json(idea);
   });
 
@@ -257,6 +266,7 @@ export function createApp(opts: AppOptions) {
       body_md: str(b, "body_md", { required: true, max: 20_000 })!,
       round: round as number | undefined,
     });
+    await fanOutComment(db, idea, comment);
     // `/rebuild ...` from a human, or from the QA / Critic agent, queues a rebuild of the idea's latest build.
     let rebuild: Record<string, unknown> | null = null;
     const cmd = parseRebuildCommand(comment.body_md);
@@ -291,7 +301,9 @@ export function createApp(opts: AppOptions) {
     const b = await body(c);
     if (b.vote !== 1 && b.vote !== -1) throw new HttpError(400, "vote must be 1 or -1");
     const fb = await addFeedback(db, idea, { vote: b.vote, reason: str(b, "reason", { max: 500 }), build_id: str(b, "build_id") });
-    return c.json(fb, 201);
+    // A 👍 on a resident's proposal approves it; any vote lands in the owner's inbox.
+    const { approved } = await fanOutFeedback(db, idea.id, fb);
+    return c.json({ ...fb, proposal_approved: approved }, 201);
   });
 
   // Builds: queued, then executed by the in-process executor (unless run: false or no executor)
@@ -407,6 +419,36 @@ export function createApp(opts: AppOptions) {
     });
     return c.json(agent);
   });
+
+  // Ownership and agent tokens (human admin; behind the gate like every /api route)
+  app.put("/api/ideas/:idOrSlug/owner", async (c) => {
+    const b = await body(c);
+    const agent = b.agent === null ? null : str(b, "agent", { required: true, max: 100 })!;
+    return c.json(await setOwner(db, c.req.param("idOrSlug"), agent));
+  });
+
+  app.get("/api/agents/:idOrSlug/tokens", async (c) => c.json(await listAgentTokens(db, c.req.param("idOrSlug"))));
+
+  app.post("/api/agents/:idOrSlug/tokens", async (c) => {
+    const raw = await c.req.text();
+    let b: Body = {};
+    if (raw.trim()) {
+      try {
+        b = JSON.parse(raw) as Body;
+      } catch {
+        throw new HttpError(400, "request body must be a JSON object");
+      }
+    }
+    const { token, row } = await createAgentToken(db, c.req.param("idOrSlug"), str(b, "name", { max: 100 }) ?? "");
+    c.header("cache-control", "no-store");
+    // The plaintext token is returned once; only its hash is stored.
+    return c.json({ ...row, token }, 201);
+  });
+
+  app.post("/api/agent-tokens/:id/revoke", async (c) => c.json(await revokeAgentToken(db, c.req.param("id"))));
+
+  // Agent API: bearer token, mounted under /api/agent (agent-api.ts)
+  app.route("/api/agent", agentApi({ db, releases: opts.releases ?? null }));
 
   // Agora triggers (manual / API)
   app.post("/api/agora/scout", async (c) => {

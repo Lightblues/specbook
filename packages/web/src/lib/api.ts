@@ -1,4 +1,4 @@
-export type IdeaStatus = "captured" | "debating" | "shortlisted" | "building" | "live" | "graduated" | "archived";
+export type IdeaStatus = "proposed" | "captured" | "debating" | "shortlisted" | "building" | "live" | "graduated" | "archived";
 
 export interface Idea {
   id: string;

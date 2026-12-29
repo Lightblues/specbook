@@ -2,6 +2,7 @@
 // Every agent step writes a `runs` row with its model, harness, profile, tokens and duration.
 import type { Db } from "./db/index.ts";
 import type { Llm } from "./llm.ts";
+import { fanOutComment } from "./platform.ts";
 import type { Sonar, SonarHit } from "./sonar.ts";
 import {
   addComment,
@@ -239,6 +240,7 @@ export async function debate(deps: AgoraDeps, idOrSlug: string, opts: { max_roun
         maxTokens: 1200,
       });
       const comment = await addComment(db, idea, { author_type: "agent", agent_id: agent.id, parent_id: parentId, body_md: out.text.trim(), round });
+      await fanOutComment(db, idea, comment);
       return { value: comment, summary: `round ${round} comment`, tokens: out.tokens, model: out.model };
     });
     return r;
