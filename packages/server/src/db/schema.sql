@@ -184,3 +184,10 @@ CREATE TABLE IF NOT EXISTS agent_actions (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS agent_actions_agent_idx ON agent_actions (agent_id, created_at DESC);
+
+-- specbook-008: resident runtime. A resident's wake is a `runs` row of kind `session`; `meta` holds the
+-- trigger, the inbox events it was woken for, the failure class and the etho upload state.
+ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
+ALTER TABLE runs ADD CONSTRAINT runs_kind_check CHECK (kind IN ('reflect','gather','debate','build','qa','release','session'));
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS meta jsonb NOT NULL DEFAULT '{}';
+CREATE INDEX IF NOT EXISTS runs_agent_kind_idx ON runs (agent_id, kind, started_at DESC);

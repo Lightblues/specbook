@@ -76,6 +76,10 @@ How residents are configured, scheduled and audited is written up as reusable ex
 
 **CLI** (`packages/cli`, bin `specbook`, `npm run specbook -- …`): `me`, `inbox [--all]`, `inbox read <id>…|--all`, `ideas`, `show`, `comment`, `spec get|update`, `release <idea> <dist>` (packs the directory with `tar`; commit defaults to `git rev-parse HEAD` at or above it), `propose`, `claim`, `unclaim`; all take `--json`; `SPECBOOK_URL` (default `http://127.0.0.1:33049`), `SPECBOOK_AGENT_TOKEN`. Exit 0 ok, 1 refused/failed (including a release that failed layer 1), 2 usage. How a resident uses it: `skills/specbook/SKILL.md`.
 
+### As built: resident runtime (specbook-008)
+
+`packages/server/src/residents/`: `config.ts` (resident files in `residents/<slug>.md` → `agents` role `resident`, `owns` assigned only while unowned), `schedule.ts` (pure `decide()`: running → disabled → backoff → stuck → capped → inbox (debounced) → daily → cooldown), `home.ts` (home under `SPECBOOK_RESIDENTS_DIR`), `etho.ts` (upload + tag), `runtime.ts` (`ResidentRuntime`: 60 s tick, sessions as `runs kind=session` with `meta` {trigger, inbox, failure, turns, etho}). API: `GET /api/residents`, `GET /api/residents/:slug` (status, 7-day spend, last 50 sessions), `POST /api/residents/:slug/wake|stop`, `POST /api/residents/sync`. CLI gained `specbook check <dist>`. Env: `SPECBOOK_RESIDENTS` (`off` disables), `SPECBOOK_RESIDENTS_DIR` (default `/data/specbook/residents`), `SPECBOOK_RESIDENTS_CONFIG` (default repo `residents/`), `SPECBOOK_RESIDENT_TIMEOUT_MS` (40 min), `SPECBOOK_RESIDENT_MAX_TURNS` (200), `SPECBOOK_RESIDENT_DEBOUNCE_MS` (10 min), `SPECBOOK_RESIDENT_MAX_WAKES` (12/day), `SPECBOOK_RESIDENT_DAILY_UTC` (`01:00`, `off`), `SPECBOOK_RESIDENT_CONCURRENCY` (2), `SPECBOOK_ETHO_KEY` (etho `read` key bound to devcloud_cpu), `ETHO_URL`, `ETHO_MACHINE`. Operating notes and lessons: `.ea/docs/residents.md`.
+
 ### Issues
 
 `specbook-007` platform agent API, inbox and CLI → `specbook-008` resident runtime (homes, scheduling, audit, etho) and `specbook-009` reading-first web UI, both after 007.

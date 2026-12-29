@@ -1,5 +1,5 @@
 export * from "./types.ts";
-export { buildCleanEnv, prepareHome, HOST_ALLOWLIST, CLAUDE_MODEL_ALIASES } from "./env.ts";
+export { buildCleanEnv, prepareHome, writeRoutingConfig, HOST_ALLOWLIST, CLAUDE_MODEL_ALIASES } from "./env.ts";
 export { ADAPTERS, adapterFor } from "./adapters/index.ts";
 export { runQa, VIEWPORTS } from "./qa.ts";
 export { runInGroup, killGroup, groupAlive } from "./proc.ts";

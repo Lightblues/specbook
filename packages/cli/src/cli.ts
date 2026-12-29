@@ -1,7 +1,8 @@
 // Command implementations for the specbook CLI. Pure enough to test: I/O and fetch are injected.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 export interface Io {
@@ -26,12 +27,14 @@ Usage: specbook <command> [args] [--json]
   comment <idea> [TEXT | --file F | -] [--reply COMMENT_ID]
   spec get <idea>                      print the current spec (Markdown)
   spec update <idea> (--file F | -) --note "why"
+  check <dist-dir>                     run the release gate (layer 1: smoke + click-through) locally, no upload
   release <idea> <dist-dir> [--commit SHA] [--session ID] [--note TEXT] [--tokens N] [--cost USD] [--duration-ms N]
   propose --title T [--summary S] [--spec-file F] [--tag X]... [--source-url U] [--note TEXT]
   claim <idea>
   unclaim <idea> --reason "why"
 
-Environment: SPECBOOK_URL (default ${DEFAULT_URL}), SPECBOOK_AGENT_TOKEN (required).
+Environment: SPECBOOK_URL (default ${DEFAULT_URL}), SPECBOOK_AGENT_TOKEN (required except for check),
+SPECBOOK_SESSION_ID (default for release --session; set in a resident session).
 Exit codes: 0 ok, 1 request refused or failed (a release that failed QA is 1), 2 usage error.
 `;
 
@@ -144,8 +147,24 @@ export async function run(argv: string[], io: Io): Promise<number> {
       io.stdout(USAGE);
       return cmd || values.help ? 0 : 2;
     }
-    const api = client(io);
     const out = (data: unknown, text: string) => io.stdout(json ? `${JSON.stringify(data, null, 2)}\n` : text.endsWith("\n") ? text : `${text}\n`);
+    if (cmd === "check") {
+      // The same layer-1 gate a release runs on the server, here, before anything is uploaded.
+      if (!args[0]) throw new UsageError("usage: specbook check <dist-dir>");
+      const dist = resolve(args[0]);
+      if (!existsSync(resolve(dist, "index.html"))) throw new UsageError(`${args[0]} has no index.html at its root`);
+      const { runQa } = await import("@specbook/runner");
+      const outDir = mkdtempSync(join(tmpdir(), "specbook-check-"));
+      const r = await runQa({ distDir: dist, outDir });
+      out(
+        { pass: r.pass, failures: r.failures, report_dir: outDir },
+        r.pass
+          ? `layer 1 PASS (screenshots and report in ${outDir})`
+          : [`layer 1 FAIL (report in ${outDir})`, ...r.failures.map((f) => `  - ${f}`)].join("\n"),
+      );
+      return r.pass ? 0 : 1;
+    }
+    const api = client(io);
     const need = (n: number, what: string) => {
       if (args.length < n) throw new UsageError(`usage: specbook ${what}`);
     };
@@ -245,7 +264,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         };
         const meta = {
           git_commit: commit,
-          etho_session_id: values.session,
+          etho_session_id: values.session ?? io.env.SPECBOOK_SESSION_ID,
           note: values.note,
           workspace_dir: resolve(args[1], ".."),
           tokens: nums(values.tokens, "tokens"),

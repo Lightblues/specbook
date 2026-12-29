@@ -32,6 +32,8 @@ import {
 import { agentApi } from "./agent-api.ts";
 import { addSpecRevision, createAgentToken, listSpecRevisions, fanOutComment, fanOutFeedback, ideaWithTimeline, listAgentTokens, revokeAgentToken, setOwner } from "./platform.ts";
 import type { ReleaseService } from "./release.ts";
+import { loadResidents, syncResidents } from "./residents/config.ts";
+import { residentStatus, type ResidentRuntime } from "./residents/runtime.ts";
 import { DEMO_SANDBOX_CSP, demoHostOf, gateAuth, isProxied, QA_ARTIFACT_CSP, servedHost, type SecurityOptions } from "./security.ts";
 import { HttpError, UUID_RE } from "./util.ts";
 
@@ -66,6 +68,8 @@ export interface AppOptions extends AgoraDeps {
   security?: SecurityOptions;
   /** Agent releases (upload, layer-1 gate, advisory review). Without one, `release` answers 503. */
   releases?: ReleaseService | null;
+  /** Resident runtime (specbook-008) and the directory of resident files for `POST /api/residents/sync`. */
+  residents?: { runtime: ResidentRuntime | null; configDir: string | null } | null;
   /** What /health and /api/version report about the server. */
   server?: { version: string; commit: string | null; startedAt: string };
 }
@@ -197,6 +201,7 @@ export function createApp(opts: AppOptions) {
       runner: opts.executor ? opts.executor.runnerName : null,
       sonar: Boolean(opts.sonar),
       demo_origin: demoOrigin,
+      residents: opts.residents?.runtime ? { running: true, schedule: opts.residents.runtime.schedule, limits: opts.residents.runtime.limits } : null,
     }),
   );
 
@@ -452,6 +457,44 @@ export function createApp(opts: AppOptions) {
   });
 
   app.post("/api/agent-tokens/:id/revoke", async (c) => c.json(await revokeAgentToken(db, c.req.param("id"))));
+
+  // Residents (specbook-008): status, manual wake/stop, sync from the resident files
+  const residentAgent = async (slug: string) => {
+    const { rows } = await db.query(`SELECT * FROM agents WHERE slug = $1 AND role = 'resident'`, [slug]);
+    if (!rows[0]) throw new HttpError(404, `resident not found: ${slug}`);
+    return rows[0] as Parameters<typeof residentStatus>[2];
+  };
+  const runtime = () => {
+    if (!opts.residents?.runtime) throw new HttpError(503, "no resident runtime in this server");
+    return opts.residents.runtime;
+  };
+  app.get("/api/residents", async (c) => {
+    const { rows } = await db.query(`SELECT * FROM agents WHERE role = 'resident' ORDER BY slug`);
+    const out = [];
+    for (const a of rows) out.push(await residentStatus(db, opts.residents?.runtime ?? null, a as Parameters<typeof residentStatus>[2]));
+    return c.json(out);
+  });
+  app.get("/api/residents/:slug", async (c) => {
+    const a = await residentAgent(c.req.param("slug"));
+    const st = await residentStatus(db, opts.residents?.runtime ?? null, a);
+    const { rows } = await db.query(
+      `SELECT id, status, model, harness, profile, summary, etho_session_id, tokens, cost_usd, duration_ms, exit_code, started_at, finished_at,
+              meta->>'trigger' AS trigger, meta->>'failure' AS failure, meta->'etho' AS etho
+       FROM runs WHERE agent_id = $1 AND kind = 'session' ORDER BY started_at DESC LIMIT 50`,
+      [a.id],
+    );
+    return c.json({ ...st, sessions: rows });
+  });
+  app.post("/api/residents/:slug/wake", async (c) => {
+    await residentAgent(c.req.param("slug"));
+    return c.json(await runtime().wake(c.req.param("slug")), 202);
+  });
+  app.post("/api/residents/:slug/stop", async (c) => c.json(await runtime().stop(c.req.param("slug"))));
+  app.post("/api/residents/sync", async (c) => {
+    const dir = opts.residents?.configDir;
+    if (!dir) throw new HttpError(503, "no resident config directory in this server");
+    return c.json(await syncResidents(db, loadResidents(dir)));
+  });
 
   // Agent API: bearer token, mounted under /api/agent (agent-api.ts)
   app.route("/api/agent", agentApi({ db, releases: opts.releases ?? null }));

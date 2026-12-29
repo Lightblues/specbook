@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { LocalRunner } from "@specbook/runner";
@@ -8,6 +9,9 @@ import { BuildExecutor } from "./executor.ts";
 import { migrate, openDb, seedAgents } from "./db/index.ts";
 import { omniRouterLlm } from "./llm.ts";
 import { ReleaseService } from "./release.ts";
+import { loadResidents, syncResidents } from "./residents/config.ts";
+import { ethoUploader } from "./residents/etho.ts";
+import { ResidentRuntime } from "./residents/runtime.ts";
 import { sonarClient } from "./sonar.ts";
 
 const env = process.env;
@@ -59,6 +63,49 @@ const version = (JSON.parse(readFileSync(new URL("../package.json", import.meta.
 const gateKeys = (env.GATE_ASSERTION_PUBKEY ?? "").split(",").map((k) => k.trim()).filter(Boolean);
 if (!gateKeys.length) console.log("GATE_ASSERTION_PUBKEY unset: requests through the gate are refused (401); loopback callers still work");
 
+// Residents (specbook-008): config as code in residents/, synced on start; the runtime wakes them.
+const residentsConfig = env.SPECBOOK_RESIDENTS_CONFIG ?? join(repoRoot, "residents");
+try {
+  const r = await syncResidents(db, loadResidents(residentsConfig));
+  if (r.created.length || r.updated.length || r.assigned.length) console.log(`residents synced: ${JSON.stringify(r)}`);
+  for (const s of r.skipped) console.log(`residents: ${s.resident} does not get ${s.idea} (${s.reason})`);
+} catch (e) {
+  console.error(`residents: sync failed: ${(e as Error).message}`);
+}
+const num = (v: string | undefined) => (v && Number.isFinite(Number(v)) ? Number(v) : undefined);
+const residentsOn = env.SPECBOOK_RESIDENTS !== "off" && Boolean(runnerKey);
+const ethoKey = env.SPECBOOK_ETHO_KEY;
+if (residentsOn && !ethoKey) console.log("SPECBOOK_ETHO_KEY unset: resident sessions are not uploaded to etho");
+const residentRuntime = residentsOn
+  ? new ResidentRuntime({
+      db,
+      residentsDir: env.SPECBOOK_RESIDENTS_DIR ?? "/data/specbook/residents",
+      logsDir: join(runsDir, "_sessions"),
+      routerBaseUrl: env.SPECBOOK_RUNNER_BASE_URL ?? env.OMNIROUTER_URL ?? "http://127.0.0.1:33036",
+      routerApiKey: runnerKey!,
+      specbookUrl: `http://127.0.0.1:${env.PORT ?? 33049}`,
+      skillMd: readFileSync(join(repoRoot, "skills/specbook/SKILL.md"), "utf8"),
+      cliEntry: join(repoRoot, "packages/cli/src/main.ts"),
+      schedule: {
+        debounceMs: num(env.SPECBOOK_RESIDENT_DEBOUNCE_MS),
+        maxWakesPerDay: num(env.SPECBOOK_RESIDENT_MAX_WAKES),
+        ...(env.SPECBOOK_RESIDENT_DAILY_UTC !== undefined ? { dailyAtUtc: env.SPECBOOK_RESIDENT_DAILY_UTC === "off" ? null : env.SPECBOOK_RESIDENT_DAILY_UTC } : {}),
+      },
+      timeoutMs: num(env.SPECBOOK_RESIDENT_TIMEOUT_MS),
+      maxTurns: num(env.SPECBOOK_RESIDENT_MAX_TURNS),
+      concurrency: num(env.SPECBOOK_RESIDENT_CONCURRENCY),
+      passEnv: ["PLAYWRIGHT_BROWSERS_PATH"],
+      etho: ethoKey
+        ? ethoUploader({ bin: env.ETHO_BIN ?? "etho", url: env.ETHO_URL ?? "http://127.0.0.1:33032", key: ethoKey, machine: env.ETHO_MACHINE ?? "devcloud_cpu", path: env.PATH })
+        : null,
+    })
+  : null;
+if (residentRuntime) {
+  const n = await residentRuntime.recover();
+  if (n) console.log(`residents: ${n} interrupted session(s) marked failed`);
+  residentRuntime.start();
+} else console.log("resident runtime off (SPECBOOK_RESIDENTS=off or no runner key)");
+
 const app = createApp({
   db,
   llm,
@@ -67,6 +114,7 @@ const app = createApp({
   runsDir,
   executor,
   releases,
+  residents: { runtime: residentRuntime, configDir: residentsConfig },
   autoRebuildCap: env.SPECBOOK_AUTO_REBUILD_CAP ? Number(env.SPECBOOK_AUTO_REBUILD_CAP) : undefined,
   security: {
     gatePublicKey: gateKeys.length ? gateKeys : null,
@@ -82,7 +130,7 @@ const server = serve({ fetch: app.fetch, port, hostname }, (info) => console.log
 
 const stop = () => {
   server.close();
-  void Promise.all([executor?.shutdown(), releases.idle()])
+  void Promise.all([executor?.shutdown(), releases.idle(), residentRuntime?.shutdown()])
     .then(() => db.end())
     .finally(() => process.exit(0));
 };

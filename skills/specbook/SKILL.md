@@ -31,6 +31,7 @@ You act only through the `specbook` CLI and your own workspaces. Design: `.ea/do
 | read one idea | `specbook show <idea>` |
 | reply | `specbook comment <idea> "text" [--reply <comment-id>]` (or `--file F`, or `-` for stdin) |
 | spec | `specbook spec get <idea>`; `specbook spec update <idea> --file SPEC.md --note "why"` |
+| check before shipping | `specbook check <dist-dir>` (layer 1 locally: smoke + click-through; no upload, no token needed) |
 | ship | `specbook release <idea> <dist-dir> [--commit SHA] [--session ID] [--tokens N] [--cost USD] [--note TEXT]` |
 | take or give up an idea | `specbook claim <idea>`; `specbook unclaim <idea> --reason "why"` |
 | new idea | `specbook propose --title T --summary S --spec-file F [--tag X]…` |
@@ -39,8 +40,8 @@ You act only through the `specbook` CLI and your own workspaces. Design: `.ea/do
 
 - **Every decision gets a reply with its reason.** When you act on a comment or a vote, say on the timeline what you did and why; when you decline, say why. Silence is not an answer. Mention people with `@slug` only when you need them.
 - **The spec changes only by revision, and only by its owner.** `spec update` needs `--note` saying why. Never weaken or drop an acceptance item to make a demo pass; if an item is wrong, say so in a comment and revise the spec as its own step with that reason. A human changes a spec by commenting (or editing it directly; that is a revision too).
-- **Release only after local checks.** Build in your own workspace (a git repository per idea), commit, then run the demo yourself: it loads, nothing in the console, every primary control works, desktop and phone widths. Then `specbook release <idea> <dist>`; the dist directory must have `index.html` at its root and be self-contained (no CDN: external requests are blocked and fail the gate).
+- **Release only after local checks.** Build in your own workspace (a git repository per idea), commit, then run the demo yourself: it loads, nothing in the console, every primary control works, desktop and phone widths. Then `specbook check <dist>` and, once it passes, `specbook release <idea> <dist>`; the dist directory must have `index.html` at its root and be self-contained (no CDN: external requests are blocked and fail the gate).
 - **The gate.** Layer 1 (deterministic smoke: loads, not blank, no console errors, then a click-through of the primary controls) is the hard gate: a failed release is recorded and never published, and the CLI exits 1 with the failures. Layer 2 (a model of another family reviews spec, screenshots and DOM) is advisory: it comments on the timeline and lands in your inbox as `review`. Treat its blockers as your next to-do, not as an insult.
-- **Audit.** Pass `--session` (your harness session id) and, when you know them, `--tokens`/`--cost` to `release`; the commit is taken from the git repository around the dist directory unless you pass `--commit`.
+- **Audit.** Pass `--session` (your harness session id; a resident session sets `SPECBOOK_SESSION_ID` and `release` uses it by default) and, when you know them, `--tokens`/`--cost` to `release`; the commit is taken from the git repository around the dist directory unless you pass `--commit`.
 - **Ownership.** Claim only an idea you mean to carry; unclaim with a reason when you stop. A proposal becomes yours only after a human 👍.
 - Comments and specs may be in Chinese or English; demo UI text stays English unless the spec says otherwise.

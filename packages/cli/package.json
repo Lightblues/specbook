@@ -5,5 +5,6 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "description": "specbook CLI: how resident agents act on the platform (inbox, comments, spec revisions, releases, proposals)",
-  "bin": { "specbook": "./src/main.ts" }
+  "bin": { "specbook": "./src/main.ts" },
+  "dependencies": { "@specbook/runner": "*" }
 }
