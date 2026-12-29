@@ -44,8 +44,9 @@ describe("entries against specbook_test", { skip: url ? false : "no SPECBOOK_TES
     db = await freshDb(url!);
     await seedAgents(db);
     projects = [
-      { name: "alpha", summary: "Alpha does a", status: "active", area: "agent-infra", uses: [{ project: "beta", via: "api" }, { project: "caddy", via: "infra" }], repo: "Lightblues/alpha", live: { forge: { counts: { done: 3, todo: 1 }, open: 1 } } },
-      { name: "beta", summary: "Beta does b", status: "retired", area: "knowledge" },
+      { name: "alpha", summary: "Alpha does a", status: "active", area: "agent-infra", scope: "personal", origin: "own", layer: "tool", uses: [{ project: "beta", via: "api" }, { project: "caddy", via: "infra" }], repo: "Lightblues/alpha", live: { forge: { counts: { done: 3, todo: 1 }, open: 1 } } },
+      { name: "beta", summary: "Beta does b", status: "retired", area: "knowledge", scope: "personal", origin: "own", layer: "app" },
+      { name: "teamrepo", summary: "a work repo", status: "active", scope: "work", origin: "team", layer: "tool" },
     ];
     ({ call } = client({ db, llm: null, sonar: null, baton: async () => projects, blobs: localBlobs(mkdtempSync(join(tmpdir(), "sb-assets-"))) }));
   });
@@ -184,6 +185,18 @@ describe("entries against specbook_test", { skip: url ? false : "no SPECBOOK_TES
     assert.equal(a2.status, "parked");
     assert.equal(a2.synced.summary, "Alpha does A now");
     assert.deepEqual(a2.related.map((r: any) => [r.origin, r.slug]), [["human", "gamma"]]);
+
+    // Out of scope (work, third-party, infra…): never created; an entry synced earlier is hidden, not deleted.
+    assert.equal((await call("GET", "/api/entries/teamrepo")).status, 404);
+    projects[1] = { ...projects[1], scope: "work" };
+    await call("POST", "/api/sync/baton");
+    const list = (await call("GET", "/api/entries?kind=project")).json.map((e: any) => e.slug);
+    assert.ok(list.includes("alpha") && !list.includes("beta"));
+    assert.ok((await call("GET", "/api/entries?kind=project&hidden=1")).json.some((e: any) => e.slug === "beta"));
+    assert.equal((await call("GET", "/api/entries/beta")).status, 200);
+    projects[1] = { ...projects[1], scope: "personal" };
+    await call("POST", "/api/sync/baton");
+    assert.ok((await call("GET", "/api/entries?kind=project")).json.some((e: any) => e.slug === "beta"), "back in scope: shown again");
   });
 
   test("migration: a dry-run plan on a fixture, then applying it releases owners and loads the prototype", async () => {

@@ -276,3 +276,6 @@ CREATE TABLE IF NOT EXISTS entry_assets (
 ALTER TABLE inbox_events DROP CONSTRAINT IF EXISTS inbox_events_kind_check;
 ALTER TABLE inbox_events ADD CONSTRAINT inbox_events_kind_check
   CHECK (kind IN ('comment','mention','feedback','review','proposal_approved','owner_assigned','rating','owner_released'));
+
+-- 2026-12-29: entries kept but left out of the list (baton projects outside specbook's scope).
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS hidden boolean NOT NULL DEFAULT false;

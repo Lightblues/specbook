@@ -350,6 +350,7 @@ export function createApp(opts: AppOptions) {
       minStars: stars,
       state: (q.state as RatingState) || undefined,
       status: q.status || undefined,
+      hidden: q.hidden === "1",
       sort: (q.sort as (typeof SORTS)[number]) || undefined,
       limit: intParam(q.limit),
     });

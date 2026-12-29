@@ -244,7 +244,7 @@ export async function relatedOf(q: Q, idea: Pick<Idea, "id" | "slug"> & { former
     q.query<{ relation: Relation; origin: string; note: string; slug: string; title: string; kind: Kind; pitch: string }>(
       `SELECT r.relation, r.origin, r.note, i.slug, i.title, i.kind, i.pitch
        FROM entry_relations r JOIN ideas i ON i.id = r.idea_id
-       WHERE r.to_slug = ANY($1) AND r.idea_id <> $2 ORDER BY r.created_at, r.id`,
+       WHERE r.to_slug = ANY($1) AND r.idea_id <> $2 AND NOT i.hidden ORDER BY r.created_at, r.id`,
       [names, idea.id],
     ),
   ]);
@@ -418,6 +418,8 @@ export interface EntryFilter {
   minStars?: number;
   state?: RatingState;
   status?: string;
+  /** include entries hidden from the list (out-of-scope baton projects) */
+  hidden?: boolean;
   sort?: (typeof SORTS)[number];
   limit?: number;
 }
@@ -444,6 +446,7 @@ export async function listEntries(db: Db, f: EntryFilter): Promise<EntryRow[]> {
     args.push(v);
     return args.length;
   };
+  if (!f.hidden) where.push("NOT i.hidden");
   if (f.kind) where.push(`i.kind = $${push(f.kind)}`);
   if (f.status) where.push(`i.status = $${push(f.status)}`);
   for (const t of f.tags ?? []) where.push(tagSql(push(t.toLowerCase())));

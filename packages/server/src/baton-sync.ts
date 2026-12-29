@@ -45,6 +45,14 @@ export function batonCli(bin = "baton", timeoutMs = 60_000): BatonSource {
     });
 }
 
+/** Which baton projects become entries: the user's own personal projects that are things one can use or learn
+ *  from (apps, tools, platforms, services). Work repos, third-party services, forks, machines, infra and
+ *  output (blogs, notes) stay out (user, 2026-12-29). */
+export const ENTRY_LAYERS = new Set(["app", "tool", "platform", "service"]);
+export function inScope(p: BatonProject & { layer?: string | null }): boolean {
+  return p.scope === "personal" && p.origin === "own" && ENTRY_LAYERS.has(p.layer ?? "");
+}
+
 /** baton's project statuses → entry status (content.md: active | parked | retired). */
 export function entryStatus(batonStatus: string | null | undefined): "active" | "parked" | "retired" {
   if (batonStatus === "parked") return "parked";
@@ -123,19 +131,25 @@ const stable = (v: unknown): string =>
 export async function syncBaton(db: Db, projects: BatonProject[]): Promise<BatonSyncReport> {
   const report: BatonSyncReport = { projects: projects.length, created: [], updated: [], unchanged: 0, relations: { added: 0, removed: 0 }, at: new Date().toISOString() };
   const slugOf = new Map(projects.map((p) => [p.name, batonSlug(p.name)]));
+  // Out-of-scope projects: an entry synced earlier is hidden (kept, never deleted); none is created.
+  const out = projects.filter((p) => p?.name && !inScope(p)).map((p) => `baton:${p.name}`);
+  if (out.length)
+    await db.query(`UPDATE ideas SET hidden = true WHERE kind = 'project' AND source = ANY($1) AND NOT hidden`, [out]);
+  const scoped = new Set(projects.filter((p) => p?.name && inScope(p)).map((p) => p.name));
+  await db.query(`UPDATE ideas SET hidden = false WHERE kind = 'project' AND source = ANY($1) AND hidden`, [[...scoped].map((n) => `baton:${n}`)]);
   for (const p of projects) {
-    if (!p?.name) continue;
+    if (!p?.name || !scoped.has(p.name)) continue;
     const source = `baton:${p.name}`;
     const slug = slugOf.get(p.name)!;
     const synced = syncedFields(p, projects);
     const status = entryStatus(p.status);
-    let { rows } = await db.query<{ id: string; slug: string; synced: Record<string, unknown> | null; status: string; tags: string[]; source: string | null; pitch: string }>(
-      `SELECT id, slug, synced, status, tags, source, pitch FROM ideas WHERE source = $1`,
+    let { rows } = await db.query<{ id: string; slug: string; title: string; synced: Record<string, unknown> | null; status: string; tags: string[]; source: string | null; pitch: string }>(
+      `SELECT id, slug, title, synced, status, tags, source, pitch FROM ideas WHERE source = $1`,
       [source],
     );
     if (!rows[0])
       ({ rows } = await db.query(
-        `SELECT id, slug, synced, status, tags, source, pitch FROM ideas WHERE kind = 'project' AND source IS NULL AND (slug = $1 OR $1 = ANY(former_slugs)) LIMIT 1`,
+        `SELECT id, slug, title, synced, status, tags, source, pitch FROM ideas WHERE kind = 'project' AND source IS NULL AND (slug = $1 OR $1 = ANY(former_slugs)) LIMIT 1`,
         [slug],
       ));
     const area = `${AREA_PREFIX}${p.area ? slugify(p.area) : DEFAULT_AREA.slice(AREA_PREFIX.length)}`;
@@ -167,7 +181,7 @@ export async function syncBaton(db: Db, projects: BatonProject[]): Promise<Baton
       } else report.unchanged++;
     }
     // Relations: replace this entry's baton-made `uses` edges with baton's current ones; human edges stay.
-    const want = new Set((p.uses ?? []).filter((u) => RELATION_VIA.has(u.via ?? "") && u.project !== p.name).map((u) => slugOf.get(u.project) ?? batonSlug(u.project)));
+    const want = new Set((p.uses ?? []).filter((u) => RELATION_VIA.has(u.via ?? "") && u.project !== p.name && scoped.has(u.project)).map((u) => slugOf.get(u.project) ?? batonSlug(u.project)));
     const have = await db.query<{ to_slug: string }>(`SELECT to_slug FROM entry_relations WHERE idea_id = $1 AND origin = 'baton' AND relation = 'uses'`, [id]);
     const haveSet = new Set(have.rows.map((r) => r.to_slug));
     for (const t of haveSet)
