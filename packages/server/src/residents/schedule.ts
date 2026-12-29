@@ -9,14 +9,14 @@
 //   stuck              `stuckAfter` counted sessions in a row failed (error or timeout): no automatic
 //                      wake until a human wakes it by hand and a session succeeds
 //   max wakes per day  counted sessions started since 00:00 UTC
-//   inbox              an unread event newer than the last handled session: wake once the oldest
+//   inbox              an unread human event (agent-authored events such as reviews wait for the next wake) newer than the last handled session: wake once the oldest
 //                      such event is `debounceMs` old (events arriving meanwhile join that session)
 //   daily              no session started since today's tick (`dailyAtUtc`)
 //   cooldown           at least `cooldownMs` between the end of one session and the next start
 // A provider failure or an interrupted session (server restart) never counts against the day or
 // the stuck streak: the guards are against runaway loops, not against bad luck upstream.
 
-export type FailureClass = "provider" | "timeout" | "error" | "interrupted" | "stopped";
+export type FailureClass = "provider" | "refusal" | "timeout" | "error" | "interrupted" | "stopped";
 
 export interface SessionSummary {
   started_at: Date;

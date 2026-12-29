@@ -146,6 +146,7 @@ describe("failure classes", () => {
     assert.deepEqual(classifyFailure({ ...base, aborted: true, shutdown: true }), { status: "failed", failure: "interrupted" });
     assert.deepEqual(classifyFailure({ ...base, exitCode: 1, text: "API Error: 529 overloaded" }), { status: "failed", failure: "provider" });
     assert.deepEqual(classifyFailure({ ...base, exitCode: 0, isError: true, text: "error_max_turns" }), { status: "failed", failure: "error" });
+    assert.deepEqual(classifyFailure({ ...base, exitCode: 1, text: "API Error: Opus 5.5's safeguards flagged this message" }), { status: "failed", failure: "refusal" });
   });
 });
 
@@ -293,6 +294,11 @@ describe("resident runtime (database)", { skip: url ? false : "no test database"
     });
     // owner_assigned from the sync is fresh but younger than... set it old so it is due now
     await db.query(`UPDATE inbox_events SET created_at = now() - interval '20 minutes' WHERE agent_id = $1`, [agentId]);
+    // An agent-authored event (a QA review) alone never wakes a resident.
+    await db.query(`UPDATE inbox_events SET actor = 'qa-cross-model' WHERE agent_id = $1`, [agentId]);
+    const maple = (await db.query(`SELECT * FROM agents WHERE id = $1`, [agentId])).rows[0];
+    assert.notEqual((await rt.decision(maple)).reason, "inbox", "review events wait for the next wake");
+    await db.query(`UPDATE inbox_events SET actor = 'human' WHERE agent_id = $1`, [agentId]);
     const started = await rt.tick();
     assert.equal(started.length, 1);
     assert.equal(rt.running("maple"), started[0]);

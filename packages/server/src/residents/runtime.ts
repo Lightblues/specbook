@@ -55,6 +55,10 @@ export interface SessionMeta {
 const PROVIDER_RE =
   /\b(?:429|500|502|503|504|529)\b|overloaded|rate[ _-]?limit|too many requests|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up|network error|stream (?:content )?stall|: provider\b|upstream (?:error|unavailable)|API Error/i;
 
+// A content refusal ends the turn with the provider's safeguard text. It is not bad luck upstream (retrying the
+// same session gives the same answer), so it counts like an error and a repeat makes the resident `stuck`.
+const REFUSAL_RE = /safeguards? flagged|content (?:policy|filter)|refus(?:ed|al) to/i;
+
 /** A session that ended on the model provider (not on the resident's own work). */
 export function isProviderFailure(text: string): boolean {
   return PROVIDER_RE.test(text);
@@ -67,6 +71,7 @@ export function classifyFailure(r: { timedOut: boolean; aborted: boolean; shutdo
   if (r.aborted) return r.shutdown ? { status: "failed", failure: "interrupted" } : { status: "stopped", failure: "stopped" };
   if (r.timedOut) return { status: "timeout", failure: "timeout" };
   if (r.exitCode === 0 && !r.isError) return { status: "succeeded", failure: null };
+  if (REFUSAL_RE.test(r.text)) return { status: "failed", failure: "refusal" };
   return { status: "failed", failure: isProviderFailure(r.text) ? "provider" : "error" };
 }
 
@@ -161,7 +166,7 @@ export class ResidentRuntime {
 
   async decision(agent: Agent): Promise<Decision> {
     const sessions = await this.sessions(agent.id);
-    const { rows } = await this.o.db.query<{ created_at: Date }>(`SELECT created_at FROM inbox_events WHERE agent_id = $1 AND read_at IS NULL`, [agent.id]);
+    const { rows } = await this.o.db.query<{ created_at: Date }>(`SELECT created_at FROM inbox_events WHERE agent_id = $1 AND read_at IS NULL AND actor = 'human'`, [agent.id]);
     return decide(
       {
         enabled: agent.enabled,
