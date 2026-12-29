@@ -59,7 +59,8 @@ describe("phone layout at 390px", { skip: url ? false : "no SPECBOOK_TEST_DATABA
     await call("PUT", `/api/ideas/${slug}/owner`, { agent: "res-opus" });
     await call("PATCH", `/api/ideas/${slug}`, { spec_md: "# Spec\n\n- one\n- three, a much longer acceptance line that has to wrap on a phone screen without widening the page", note: "human tweak" });
     await call("POST", `/api/ideas/${slug}/comments`, { body_md: `@res-opus please look at this: ${"https://example.com/".repeat(6)}` });
-    await call("POST", `/api/ideas/${slug}/feedback`, { vote: -1, reason: "too wide on my phone" });
+    await call("POST", `/api/entries/${slug}/ratings`, { stars: 2, state: "tried", note: "too wide on my phone" });
+    await call("PUT", `/api/entries/${slug}/docs/design`, { title: "Design", body_md: "# Design\n\n```mermaid\ngraph LR\n  A[reader] --> B[cursor]\n```\n\nSee [the overview](index.md).", note: "first design" });
     const prop = await call("POST", "/api/ideas", { title: "A proposal waiting for approval", status: "proposed" });
     proposalSlug = prop.slug;
     browser = await chromium.launch({ headless: true });
@@ -88,43 +89,57 @@ describe("phone layout at 390px", { skip: url ? false : "no SPECBOOK_TEST_DATABA
     assert.ok(scroll <= client, `${what}: content is ${scroll}px wide in a ${client}px viewport`);
   };
 
-  test("ideas list: proposals on top, owner shown, no sideways scroll", async () => {
+  test("entry list: proposals on top, facets, no sideways scroll", async () => {
     const page = await open("/", "Waiting for your approval");
-    await noSideways(page, "ideas list");
+    await noSideways(page, "entry list");
     const sections = await page.locator("main section[aria-label]").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
-    assert.deepEqual(sections.slice(0, 2), ["Proposals waiting for approval", "Ideas"]);
-    assert.ok(await page.locator("main li").getByText("Opus Resident With A Long Name").first().isVisible());
-    await page.selectOption('select[aria-label="Owner"]', "res-opus");
-    await page.waitForURL(/owner=res-opus/);
-    assert.equal(await page.locator("main li a[href^='/ideas/']").count(), 1);
+    assert.deepEqual(sections.slice(0, 2), ["Proposals waiting for approval", "Entries"]);
+    assert.ok(await page.locator("main li").getByText("too wide on my phone").first().isVisible(), "the rating note is on the card");
+    await page.selectOption('select[aria-label="Rating state"]', "tried");
+    await page.waitForURL(/state=tried/);
+    assert.equal(await page.locator("main li a[href^='/e/']").count(), 1);
+    await page.getByRole("button", { name: "List" }).click();
+    await page.waitForURL(/view=list/);
+    await noSideways(page, "entry list (list view)");
     await page.close();
   });
 
-  test("idea page: header, timeline, human-only actions, no sideways scroll", async () => {
+  test("entry page: header, rating, threads, docs, human-only actions, no sideways scroll", async () => {
     const page = await open(`/ideas/${slug}`, "too wide on my phone");
-    await noSideways(page, "idea timeline");
+    assert.match(page.url(), new RegExp(`/e/${slug}$`), "the old address redirects");
+    await noSideways(page, "entry page");
     assert.ok(await page.getByText("claude-opus-5.5 × claude").first().isVisible());
-    for (const gone of ["Run Debate Round", "Build Demo", "Queue Build", "Rebuild", "Edit"])
+    for (const gone of ["Run Debate Round", "Build Demo", "Queue Build", "Rebuild", "Edit", "Upvote", "Downvote"])
       assert.equal(await page.getByRole("button", { name: gone, exact: true }).count(), 0, `no "${gone}" button`);
-    for (const kept of ["Upvote", "Downvote", "Comment", "@res-opus", "Archive"]) assert.equal(await page.getByRole("button", { name: kept, exact: true }).count(), 1, kept);
+    for (const kept of ["Comment", "@res-opus", "Archive", "Reply", "Resolve"]) assert.equal(await page.getByRole("button", { name: kept, exact: true }).count(), 1, kept);
     assert.equal(await page.locator("textarea").count(), 1, "only the comment box");
-    await page.getByRole("tab", { name: /Spec/ }).click();
-    await page.getByText("human tweak").first().click();
-    await page.getByLabel("Spec diff").waitFor();
-    assert.ok(await page.locator('[aria-label="Spec diff"] div').filter({ hasText: "three, a much longer" }).count());
-    await noSideways(page, "spec diff");
+    await page.getByRole("tab", { name: "Design" }).click();
+    await page.locator(".md-mermaid svg").first().waitFor({ timeout: 15_000 });
+    await noSideways(page, "design doc with a diagram");
+    await page.getByRole("tab", { name: "Overview" }).click();
+    await page.getByRole("button", { name: /History/ }).click();
+    await page.locator('section[aria-label="Docs"]').getByText("human tweak").click();
+    await page.getByLabel("Doc diff").waitFor();
+    assert.ok(await page.locator('[aria-label="Doc diff"] div').filter({ hasText: "three, a much longer" }).count());
+    await noSideways(page, "doc diff");
+    await page.getByRole("button", { name: "★ Rate" }).first().click();
+    await page.getByRole("radio", { name: "4 stars" }).click();
+    await page.getByRole("radio", { name: "Using" }).click();
+    await page.getByLabel("Why (one line)").fill("better now");
+    await page.getByRole("button", { name: "Save Rating" }).click();
+    await page.getByText("My judgment over time (2)").waitFor();
     await page.close();
   });
 
   test("proposal page offers approval; resident page shows persona and owned ideas", async () => {
-    const p = await open(`/ideas/${proposalSlug}`, "Approve Proposal");
+    const p = await open(`/e/${proposalSlug}`, "Approve Proposal");
     await noSideways(p, "proposal");
     await p.close();
     const page = await open("/agents/res-opus", "Owned ideas");
     await noSideways(page, "resident page");
     assert.ok(await page.getByText("Taste: small, playful, finished.").isVisible());
     assert.ok(await page.getByText("Daily spend").isVisible());
-    assert.equal(await page.locator(`main a[href="/ideas/${slug}"]`).count(), 1);
+    assert.equal(await page.locator(`main a[href="/e/${slug}"]`).count(), 1);
     await page.close();
   });
 });

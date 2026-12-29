@@ -2,12 +2,13 @@
 // proposals and the audit of agent writes. Route handlers validate input; this module owns the SQL.
 import { createHash, randomBytes } from "node:crypto";
 import type { Db } from "./db/index.ts";
+import { entryExtras } from "./entries.ts";
 import { createIdea, findAgent, findIdea, ideaDetail, type Agent, type Comment, type Idea } from "./store.ts";
 import { HttpError, UUID_RE } from "./util.ts";
 
 type Q = Pick<Db, "query">;
 
-export const INBOX_KINDS = ["comment", "mention", "feedback", "review", "proposal_approved", "owner_assigned"] as const;
+export const INBOX_KINDS = ["comment", "mention", "feedback", "review", "proposal_approved", "owner_assigned", "rating", "owner_released"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 /** Ideas an owner may hold and an agent may claim: everything except a proposal and the closed states. */
@@ -160,57 +161,6 @@ async function agentSlug(q: Q, id: string | null): Promise<string> {
   return rows[0]?.slug ?? "agent";
 }
 
-/**
- * Inbox fan-out for a human vote. A 👍 on a proposal approves it: the idea becomes `captured`, owned by
- * its proposer, who gets `proposal_approved`. Any other vote is `feedback` for the owner (or proposer).
- */
-export async function fanOutFeedback(db: Db, ideaId: string, fb: { id: string; vote: number; reason: string }) {
-  const client = await db.connect();
-  try {
-    await client.query("BEGIN");
-    const { rows } = await client.query<Idea>(`SELECT * FROM ideas WHERE id = $1 FOR UPDATE`, [ideaId]);
-    const idea = rows[0];
-    if (!idea) {
-      await client.query("ROLLBACK");
-      return { approved: false };
-    }
-    let approved = false;
-    if (idea.status === "proposed" && fb.vote === 1 && idea.proposed_by_agent_id) {
-      await client.query(`UPDATE ideas SET status = 'captured', owner_agent_id = $2, updated_at = now() WHERE id = $1`, [
-        idea.id,
-        idea.proposed_by_agent_id,
-      ]);
-      await addInboxEvent(client, {
-        agent_id: idea.proposed_by_agent_id,
-        idea_id: idea.id,
-        kind: "proposal_approved",
-        ref: fb.id,
-        actor: "human",
-        summary: `Your proposal "${idea.title}" was approved; you own it now.${fb.reason ? ` ${excerpt(fb.reason)}` : ""}`,
-      });
-      approved = true;
-    } else {
-      const to = listenerOf(idea);
-      if (to)
-        await addInboxEvent(client, {
-          agent_id: to,
-          idea_id: idea.id,
-          kind: "feedback",
-          ref: fb.id,
-          actor: "human",
-          summary: `${fb.vote > 0 ? "+1" : "-1"}${fb.reason ? `: ${excerpt(fb.reason)}` : ""}`,
-        });
-    }
-    await client.query("COMMIT");
-    return { approved };
-  } catch (e) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw e;
-  } finally {
-    client.release();
-  }
-}
-
 export async function listInbox(db: Db, agentId: string, f: { all?: boolean; limit?: number }) {
   const { rows } = await db.query(
     `SELECT e.*, i.slug AS idea_slug, i.title AS idea_title
@@ -262,18 +212,19 @@ export function requireOwner(idea: Idea, p: AgentPrincipal, what: string) {
   if (idea.owner_agent_id !== p.agent.id) throw new HttpError(403, `only the idea's owner may ${what}`);
 }
 
-/** An agent claims an unowned, active idea. Row-locked so two agents cannot both win. */
+/** An agent claims an unowned, active idea (only kind `idea`: projects and externals have no owner). Row-locked. */
 export async function claimIdea(db: Db, idOrSlug: string, p: AgentPrincipal): Promise<Idea> {
   const idea = await findIdea(db, idOrSlug);
   const { rows } = await db.query<Idea>(
     `UPDATE ideas SET owner_agent_id = $2, updated_at = now()
-     WHERE id = $1 AND owner_agent_id IS NULL AND status = ANY($3) RETURNING *`,
+     WHERE id = $1 AND owner_agent_id IS NULL AND status = ANY($3) AND kind = 'idea' RETURNING *`,
     [idea.id, p.agent.id, CLAIMABLE_STATUSES],
   );
   if (!rows[0]) {
     const now = await findIdea(db, idea.id);
     if (now.owner_agent_id === p.agent.id) return now;
     if (now.owner_agent_id) throw new HttpError(409, "this idea already has an owner");
+    if (now.kind !== "idea") throw new HttpError(409, `a ${now.kind} entry has no owner; only ideas can be claimed`);
     throw new HttpError(409, `an idea in status ${now.status} cannot be claimed`);
   }
   await recordAction(db, p, "claim", { idea_id: idea.id });
@@ -293,11 +244,12 @@ export async function unclaimIdea(db: Db, idOrSlug: string, p: AgentPrincipal, r
 export async function addSpecRevision(
   q: Q,
   ideaId: string,
-  input: { author_type: "human" | "agent"; agent_id?: string | null; body_md: string; note: string },
+  input: { author_type: "human" | "agent"; agent_id?: string | null; body_md: string; note: string; doc_path?: string; at?: string },
 ) {
   const { rows } = await q.query(
-    `INSERT INTO spec_revisions (idea_id, author_type, agent_id, body_md, note) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-    [ideaId, input.author_type, input.agent_id ?? null, input.body_md, input.note],
+    `INSERT INTO spec_revisions (idea_id, author_type, agent_id, body_md, note, doc_path, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,coalesce($7::timestamptz, now())) RETURNING *`,
+    [ideaId, input.author_type, input.agent_id ?? null, input.body_md, input.note, input.doc_path ?? "index", input.at ?? null],
   );
   return rows[0] as { id: string; created_at: string };
 }
@@ -322,13 +274,14 @@ export async function updateSpec(db: Db, idOrSlug: string, p: AgentPrincipal, bo
   }
 }
 
-export async function listSpecRevisions(db: Db, ideaId: string, withBody = false) {
+/** Revisions of one doc (default the main doc `index`), newest first; `doc: null` lists every doc's. */
+export async function listSpecRevisions(db: Db, ideaId: string, withBody = false, doc: string | null = "index") {
   const { rows } = await db.query(
-    `SELECT r.id, r.idea_id, r.author_type, r.agent_id, a.slug AS agent_slug, r.note, r.created_at,
+    `SELECT r.id, r.idea_id, r.doc_path, r.author_type, r.agent_id, a.slug AS agent_slug, r.note, r.created_at,
             length(r.body_md)::int AS length${withBody ? ", r.body_md" : ""}
      FROM spec_revisions r LEFT JOIN agents a ON a.id = r.agent_id
-     WHERE r.idea_id = $1 ORDER BY r.created_at DESC, r.id DESC`,
-    [ideaId],
+     WHERE r.idea_id = $1 AND ($2::text IS NULL OR r.doc_path = $2) ORDER BY r.created_at DESC, r.id DESC`,
+    [ideaId, doc],
   );
   return rows;
 }
@@ -338,12 +291,14 @@ export async function listSpecRevisions(db: Db, ideaId: string, withBody = false
 export async function proposeIdea(
   db: Db,
   p: AgentPrincipal,
-  input: { title: string; slug?: string; summary?: string; spec_md?: string; tags?: string[]; source_url?: string | null; note?: string },
+  input: { title: string; slug?: string; summary?: string; pitch?: string; spec_md?: string; tags?: string[]; source_url?: string | null; note?: string },
 ) {
   const idea = await createIdea(db, {
     title: input.title,
     slug: input.slug,
     summary: input.summary,
+    pitch: input.pitch,
+    source: "agent",
     spec_md: input.spec_md,
     tags: input.tags,
     source_url: input.source_url,
@@ -362,7 +317,8 @@ export async function proposeIdea(
 export async function ideaWithTimeline(db: Db, idOrSlug: string) {
   const d = await ideaDetail(db, idOrSlug);
   const revisions = await listSpecRevisions(db, d.id);
-  const fb = await db.query(`SELECT id, vote, reason, build_id, created_at FROM feedback WHERE idea_id = $1 ORDER BY created_at`, [d.id]);
+  const allRevisions = await listSpecRevisions(db, d.id, false, null);
+  const ratings = await db.query(`SELECT id, at, stars, state, note, sample FROM ratings WHERE idea_id = $1 ORDER BY at, created_at`, [d.id]);
   type Entry = { at: string; type: string; id: string; [k: string]: unknown };
   const timeline: Entry[] = [];
   for (const c of d.comments as Record<string, unknown>[])
@@ -373,9 +329,11 @@ export async function ideaWithTimeline(db: Db, idOrSlug: string) {
       author: c.author_type === "human" ? "human" : (c.agent_slug ?? "agent"),
       parent_id: c.parent_id,
       body_md: c.body_md,
+      topic_state: c.topic_state,
+      resolution: c.resolution,
     });
-  for (const r of revisions as Record<string, unknown>[])
-    timeline.push({ at: r.created_at as string, type: "spec_revision", id: r.id as string, author: r.author_type === "human" ? "human" : r.agent_slug, note: r.note });
+  for (const r of allRevisions as Record<string, unknown>[])
+    timeline.push({ at: r.created_at as string, type: "spec_revision", id: r.id as string, author: r.author_type === "human" ? "human" : r.agent_slug, note: r.note, doc: r.doc_path });
   for (const b of d.builds as Record<string, unknown>[])
     timeline.push({
       at: b.created_at as string,
@@ -386,8 +344,14 @@ export async function ideaWithTimeline(db: Db, idOrSlug: string) {
       preview_url: b.status === "live" ? b.preview_url : null,
       git_commit: b.git_commit,
     });
-  for (const f of fb.rows as Record<string, unknown>[])
-    timeline.push({ at: f.created_at as string, type: "feedback", id: f.id as string, author: "human", vote: f.vote, reason: f.reason });
+  for (const r of ratings.rows as Record<string, unknown>[])
+    timeline.push({ at: new Date(r.at as string).toISOString(), type: "rating", id: r.id as string, author: "human", stars: r.stars, state: r.state, note: r.note, sample: r.sample });
+  const released = await db.query(
+    `SELECT x.id, x.created_at, x.detail, a.slug FROM agent_actions x LEFT JOIN agents a ON a.id = x.agent_id WHERE x.idea_id = $1 AND x.action = 'owner_released'`,
+    [d.id],
+  );
+  for (const r of released.rows as Record<string, unknown>[])
+    timeline.push({ at: new Date(r.created_at as string).toISOString(), type: "owner_released", id: r.id as string, author: r.slug ?? "agent", note: (r.detail as { reason?: string })?.reason ?? "" });
   timeline.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
   const owner = d.owner_agent_id ? await findAgent(db, d.owner_agent_id).catch(() => null) : null;
   const proposer = d.proposed_by_agent_id ? await findAgent(db, d.proposed_by_agent_id).catch(() => null) : null;
@@ -400,10 +364,17 @@ export async function ideaWithTimeline(db: Db, idOrSlug: string) {
   };
 }
 
+/** The entry page / `specbook show`: the idea timeline plus docs, relations (both ways), ratings and assets. */
+export async function entryDetail(db: Db, idOrSlug: string) {
+  const d = await ideaWithTimeline(db, idOrSlug);
+  const x = await entryExtras(db, d);
+  return { ...d, ...x };
+}
+
 /** Ideas owned by an agent (for `me`). */
 export async function ownedIdeas(db: Db, agentId: string) {
   const { rows } = await db.query(
-    `SELECT id, slug, title, status, score, updated_at FROM ideas WHERE owner_agent_id = $1 ORDER BY updated_at DESC`,
+    `SELECT id, slug, kind, title, status, score, updated_at FROM ideas WHERE owner_agent_id = $1 ORDER BY updated_at DESC`,
     [agentId],
   );
   return rows;

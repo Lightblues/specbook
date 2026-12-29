@@ -8,8 +8,8 @@ import { useTitle } from "./lib/title.ts";
 import { AboutPage } from "./pages/about.tsx";
 import { AgentsPage } from "./pages/agents.tsx";
 import { BuildPage } from "./pages/build.tsx";
-import { IdeaPage } from "./pages/idea.tsx";
-import { IdeasPage } from "./pages/ideas.tsx";
+import { EntriesPage } from "./pages/entries.tsx";
+import { EntryPage, IdeaRedirect } from "./pages/entry.tsx";
 import { MorePage } from "./pages/more.tsx";
 import { RunPage } from "./pages/run.tsx";
 import { RunsPage } from "./pages/runs.tsx";
@@ -24,9 +24,11 @@ const router = createBrowserRouter([
   {
     element: <Shell />,
     children: [
-      { path: "/", element: <IdeasPage /> },
+      { path: "/", element: <EntriesPage /> },
       { path: "/ideas", element: <Navigate to="/" replace /> },
-      { path: "/ideas/:slug", element: <IdeaPage /> },
+      { path: "/e", element: <Navigate to="/" replace /> },
+      { path: "/e/:slug", element: <EntryPage /> },
+      { path: "/ideas/:slug", element: <IdeaRedirect /> },
       { path: "/ideas/:slug/builds/:id", element: <BuildPage /> },
       { path: "/builds/:id", element: <BuildPage /> }, // short form; the trail names the idea
       { path: "/agents", element: <AgentsPage /> },

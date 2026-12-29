@@ -159,20 +159,13 @@ describe("against specbook_test", { skip: url ? false : "no SPECBOOK_TEST_DATABA
     assert.equal(d.round.last_human_round, 3);
   });
 
-  test("feedback updates score and summary", async () => {
+  test("feedback is gone: ratings replace it", async () => {
     const { call } = client({ db, llm: null, sonar: null });
     const idea = (await call("POST", "/api/ideas", { title: "Votable" })).json;
-    await call("POST", `/api/ideas/${idea.slug}/feedback`, { vote: 1, reason: "fun" });
-    await call("POST", `/api/ideas/${idea.slug}/feedback`, { vote: 1 });
-    const r = await call("POST", `/api/ideas/${idea.slug}/feedback`, { vote: -1, reason: "too big" });
-    assert.equal(r.status, 201);
-    assert.equal(r.json.idea_score, 1);
-    assert.equal((await call("POST", `/api/ideas/${idea.slug}/feedback`, { vote: 2 })).status, 400);
-    const d = (await call("GET", `/api/ideas/${idea.slug}`)).json;
-    assert.equal(d.score, 1);
-    assert.equal(d.feedback.up, 2);
-    assert.equal(d.feedback.down, 1);
-    assert.equal(d.feedback.recent.length, 2);
+    const r = await call("POST", `/api/ideas/${idea.slug}/feedback`, { vote: 1, reason: "fun" });
+    assert.equal(r.status, 410);
+    assert.match(r.json.error, /ratings/);
+    assert.equal((await call("GET", `/api/ideas/${idea.slug}`)).json.feedback, undefined);
   });
 
   test("builds queue with the default builder or an explicit model x harness x profile", async () => {
@@ -190,8 +183,6 @@ describe("against specbook_test", { skip: url ? false : "no SPECBOOK_TEST_DATABA
     const list = (await call("GET", `/api/builds?idea=${idea.slug}`)).json;
     assert.equal(list.length, 2);
     assert.equal(list[0].idea_slug, "buildable");
-    const fb = await call("POST", `/api/ideas/${idea.slug}/feedback`, { vote: 1, build_id: b2.json.id });
-    assert.equal(fb.json.build_id, b2.json.id);
     assert.equal((await call("GET", `/api/ideas/${idea.slug}`)).json.builds.length, 2);
   });
 
@@ -219,7 +210,7 @@ describe("against specbook_test", { skip: url ? false : "no SPECBOOK_TEST_DATABA
     assert.equal((await call("POST", "/api/agora/scout", { query: "x" })).status, 503);
   });
 
-  test("scout reflects on feedback, gathers via sonar and publishes deduplicated ideas", async () => {
+  test("scout reflects on ratings, gathers via sonar and publishes deduplicated ideas", async () => {
     const llm = fakeLlm((_s, user) => {
       if (user.startsWith("REFLECT")) return "- prefers tiny playful tools";
       return JSON.stringify({
@@ -231,6 +222,8 @@ describe("against specbook_test", { skip: url ? false : "no SPECBOOK_TEST_DATABA
     });
     const sonar = fakeSonar([{ title: "Show HN", link: "https://news.ycombinator.com/item?id=1", snippet: "QR" }]);
     const { call } = client({ db, llm, sonar });
+    const rated = (await call("POST", "/api/ideas", { title: "Rated For Reflect" })).json;
+    await call("POST", `/api/entries/${rated.slug}/ratings`, { stars: 2, state: "tried", note: "too big" });
     const r = await call("POST", "/api/agora/scout", { query: "show hn tools", max_ideas: 3 });
     assert.equal(r.status, 201);
     assert.equal(r.json.reflected, true);

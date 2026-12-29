@@ -10,7 +10,7 @@ import { Palette } from "./palette.tsx";
 import { Trail } from "./trail.tsx";
 
 const SECTIONS = [
-  { to: "/", label: "Ideas", icon: IdeasIcon, match: (p: string) => p === "/" || p.startsWith("/ideas") },
+  { to: "/", label: "Entries", icon: IdeasIcon, match: (p: string) => p === "/" || p.startsWith("/e/") || p.startsWith("/ideas") },
   { to: "/runs", label: "Runs", icon: RunsIcon, match: (p: string) => p.startsWith("/runs") },
   { to: "/agents", label: "Agents", icon: AgentsIcon, match: (p: string) => p.startsWith("/agents") },
   { to: "/more", label: "More", icon: MoreIcon, match: (p: string) => p === "/more" || p === "/about", phoneOnly: true },

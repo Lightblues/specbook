@@ -1,8 +1,9 @@
 // Data access for the six tables. Route handlers validate input; this module owns the SQL.
 import type { Db } from "./db/index.ts";
+import { normalizeTags, withArea, type Kind, type Link } from "./entries.ts";
 import { HttpError, SLUG_RE, slugify, UUID_RE } from "./util.ts";
 
-export const IDEA_STATUSES = ["proposed", "captured", "debating", "shortlisted", "building", "live", "graduated", "archived"] as const;
+export const IDEA_STATUSES = ["proposed", "captured", "debating", "shortlisted", "building", "active", "live", "graduated", "archived", "parked", "retired"] as const;
 export const SOURCE_KINDS = ["human", "github", "ph", "yc", "reddit", "intake", "web"] as const;
 export const ROLES = ["scout", "critic", "architect", "builder", "qa", "resident"] as const;
 export const HARNESSES = ["claude", "codex", "antigravity", "grok", "script"] as const;
@@ -23,6 +24,14 @@ export interface Idea {
   tags: string[];
   owner_agent_id: string | null;
   proposed_by_agent_id: string | null;
+  kind: Kind;
+  pitch: string;
+  links: Link[];
+  source: string | null;
+  synced: Record<string, unknown> | null;
+  added: string;
+  meta: Record<string, unknown>;
+  former_slugs: string[];
   created_at: string;
   updated_at: string;
 }
@@ -55,9 +64,13 @@ export interface Comment {
 
 // ---------- ideas ----------
 
-export async function listIdeas(db: Db, f: { status?: string; source_kind?: string; q?: string; limit?: number }) {
+export async function listIdeas(db: Db, f: { status?: string; source_kind?: string; q?: string; kind?: string; limit?: number }) {
   const where: string[] = [];
   const args: unknown[] = [];
+  if (f.kind) {
+    args.push(f.kind);
+    where.push(`i.kind = $${args.length}`);
+  }
   if (f.status) {
     args.push(f.status);
     where.push(`i.status = $${args.length}`);
@@ -87,15 +100,22 @@ export async function listIdeas(db: Db, f: { status?: string; source_kind?: stri
 
 export async function findIdea(db: Db, idOrSlug: string): Promise<Idea> {
   const byId = UUID_RE.test(idOrSlug);
-  const { rows } = await db.query<Idea>(`SELECT * FROM ideas WHERE ${byId ? "id = $1" : "slug = $1"}`, [idOrSlug]);
-  if (!rows[0]) throw new HttpError(404, `idea not found: ${idOrSlug}`);
+  // A renamed entry still answers to its former slugs (the current slug wins on a clash).
+  const { rows } = await db.query<Idea>(
+    byId ? `SELECT * FROM ideas WHERE id = $1` : `SELECT * FROM ideas WHERE slug = $1 OR $1 = ANY(former_slugs) ORDER BY (slug = $1) DESC LIMIT 1`,
+    [idOrSlug],
+  );
+  if (!rows[0]) throw new HttpError(404, `entry not found: ${idOrSlug}`);
   return rows[0];
 }
 
 async function uniqueSlug(db: Db, title: string): Promise<string> {
   const base = slugify(title);
-  const { rows } = await db.query<{ slug: string }>(`SELECT slug FROM ideas WHERE slug = $1 OR slug LIKE $2`, [base, `${base}-%`]);
-  const taken = new Set(rows.map((r) => r.slug));
+  const { rows } = await db.query<{ slug: string; former_slugs: string[] }>(
+    `SELECT slug, former_slugs FROM ideas WHERE slug = $1 OR slug LIKE $2 OR $1 = ANY(former_slugs)`,
+    [base, `${base}-%`],
+  );
+  const taken = new Set(rows.flatMap((r) => [r.slug, ...r.former_slugs]));
   if (!taken.has(base)) return base;
   for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
 }
@@ -110,7 +130,15 @@ export interface NewIdea {
   spec_md?: string;
   status?: IdeaStatus;
   tags?: string[];
+  kind?: Kind;
+  pitch?: string;
+  links?: Link[];
+  source?: string | null;
+  added?: string;
+  meta?: Record<string, unknown>;
 }
+
+const SLUG_TAKEN_SQL = `SELECT 1 FROM ideas WHERE slug = $1 OR $1 = ANY(former_slugs)`;
 
 export async function createIdea(db: Db, input: NewIdea): Promise<Idea> {
   if (input.source_url) {
@@ -120,13 +148,14 @@ export async function createIdea(db: Db, input: NewIdea): Promise<Idea> {
   let slug: string;
   if (input.slug) {
     if (!SLUG_RE.test(input.slug)) throw new HttpError(400, "slug must be lowercase letters, digits and '-', 2-60 chars");
-    const taken = await db.query(`SELECT 1 FROM ideas WHERE slug = $1`, [input.slug]);
+    const taken = await db.query(SLUG_TAKEN_SQL, [input.slug]);
     if (taken.rows[0]) throw new HttpError(409, `slug already taken: ${input.slug}`);
     slug = input.slug;
   } else slug = await uniqueSlug(db, input.title);
+  const kind = input.kind ?? "idea";
   const { rows } = await db.query<Idea>(
-    `INSERT INTO ideas (slug, title, summary, source_url, source_kind, spec_md, status, tags)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    `INSERT INTO ideas (slug, title, summary, source_url, source_kind, spec_md, status, tags, kind, pitch, links, source, added, meta)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,coalesce($13::date, current_date),$14) RETURNING *`,
     [
       slug,
       input.title,
@@ -134,8 +163,14 @@ export async function createIdea(db: Db, input: NewIdea): Promise<Idea> {
       input.source_url || null,
       input.source_kind ?? "human",
       input.spec_md ?? "",
-      input.status ?? "captured",
-      input.tags ?? [],
+      input.status ?? (kind === "idea" ? "captured" : "active"),
+      withArea(normalizeTags(input.tags ?? [])),
+      kind,
+      input.pitch ?? input.summary ?? "",
+      JSON.stringify(input.links ?? []),
+      input.source ?? null,
+      input.added ?? null,
+      JSON.stringify(input.meta ?? {}),
     ],
   );
   return rows[0];
@@ -150,14 +185,21 @@ export async function updateIdea(db: Db, idOrSlug: string, patch: Partial<NewIde
     if (!SLUG_RE.test(patch.slug)) throw new HttpError(400, "slug must be lowercase letters, digits and '-', 2-60 chars");
     const refs = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM builds WHERE idea_id = $1`, [idea.id]);
     if (idea.owner_agent_id || refs.rows[0].n > 0) throw new HttpError(409, "slug can only change while the idea has no owner and no builds");
-    const taken = await db.query(`SELECT 1 FROM ideas WHERE slug = $1`, [patch.slug]);
+    const taken = await db.query(SLUG_TAKEN_SQL, [patch.slug]);
     if (taken.rows[0]) throw new HttpError(409, `slug already taken: ${patch.slug}`);
     args.push(patch.slug);
     sets.push(`slug = $${args.length}`);
+    // The old slug keeps resolving (links, CLI, relations pointing at it).
+    args.push(idea.slug);
+    sets.push(`former_slugs = array_append(array_remove(former_slugs, $${args.length}), $${args.length})`);
   }
-  for (const key of ["title", "summary", "source_url", "source_kind", "spec_md", "status", "tags"] as const) {
+  for (const key of ["title", "summary", "source_url", "source_kind", "spec_md", "status", "tags", "kind", "pitch", "links", "source", "added", "meta"] as const) {
     if (patch[key] === undefined) continue;
-    args.push(key === "source_url" ? patch[key] || null : patch[key]);
+    let v: unknown = patch[key];
+    if (key === "source_url" || key === "source") v = v || null;
+    if (key === "tags") v = withArea(normalizeTags(v));
+    if (key === "links" || key === "meta") v = JSON.stringify(v);
+    args.push(v);
     sets.push(`${key} = $${args.length}`);
   }
   if (!sets.length) return idea;
@@ -175,29 +217,24 @@ async function touchIdea(db: Db, ideaId: string) {
 
 export async function ideaDetail(db: Db, idOrSlug: string) {
   const idea = await findIdea(db, idOrSlug);
-  const [comments, feedback, builds, runs] = await Promise.all([
+  const [comments, builds, runs] = await Promise.all([
     db.query(
       `SELECT c.*, a.slug AS agent_slug, a.name AS agent_name, a.role AS agent_role
        FROM comments c LEFT JOIN agents a ON a.id = c.agent_id
        WHERE c.idea_id = $1 ORDER BY c.created_at, c.id`,
       [idea.id],
     ),
-    db.query(
-      `SELECT count(*) FILTER (WHERE vote = 1)::int AS up,
-              count(*) FILTER (WHERE vote = -1)::int AS down,
-              coalesce(json_agg(json_build_object('id', id, 'vote', vote, 'reason', reason, 'build_id', build_id, 'created_at', created_at)
-                ORDER BY created_at DESC) FILTER (WHERE reason <> ''), '[]') AS recent
-       FROM feedback WHERE idea_id = $1`,
-      [idea.id],
-    ),
     db.query(`SELECT * FROM builds WHERE idea_id = $1 ORDER BY created_at DESC`, [idea.id]),
     db.query(`SELECT * FROM runs WHERE idea_id = $1 ORDER BY started_at DESC LIMIT 50`, [idea.id]),
   ]);
-  const fb = feedback.rows[0] as { up: number; down: number; recent: unknown[] };
+  const rating = await db.query<{ stars: number | null; state: string | null; note: string; at: string }>(
+    `SELECT stars, state, note, at FROM ratings WHERE idea_id = $1 ORDER BY at DESC, created_at DESC, id DESC LIMIT 1`,
+    [idea.id],
+  );
   return {
     ...idea,
+    rating: rating.rows[0] ?? null,
     comments: comments.rows,
-    feedback: { up: fb.up, down: fb.down, recent: fb.recent.slice(0, 20) },
     builds: builds.rows,
     runs: runs.rows,
     round: await roundState(db, idea.id),
@@ -306,9 +343,12 @@ export async function addComment(
   idea: Idea,
   input: { author_type: "human" | "agent"; agent_id?: string | null; parent_id?: string | null; body_md: string; round?: number },
 ): Promise<Comment> {
+  // Two-level threads: a reply to a reply attaches to the topic (the top-level comment).
+  let parentId: string | null = null;
   if (input.parent_id) {
-    const p = await db.query(`SELECT 1 FROM comments WHERE id = $1 AND idea_id = $2`, [input.parent_id, idea.id]);
+    const p = await db.query<{ id: string; parent_id: string | null }>(`SELECT id, parent_id FROM comments WHERE id = $1 AND idea_id = $2`, [input.parent_id, idea.id]);
     if (!p.rows[0]) throw new HttpError(400, "parent_id does not belong to this idea");
+    parentId = p.rows[0].parent_id ?? p.rows[0].id;
   }
   let agentId: string | null = null;
   if (input.author_type === "agent") {
@@ -320,35 +360,19 @@ export async function addComment(
   const { rows } = await db.query<Comment>(
     `INSERT INTO comments (idea_id, author_type, agent_id, parent_id, body_md, round)
      VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-    [idea.id, input.author_type, agentId, input.parent_id ?? null, input.body_md, round],
+    [idea.id, input.author_type, agentId, parentId, input.body_md, round],
   );
   await touchIdea(db, idea.id);
   return rows[0];
 }
 
-// ---------- feedback ----------
+// ---------- ratings (for the scout's reflection) ----------
 
-export async function addFeedback(db: Db, idea: Idea, input: { vote: 1 | -1; reason?: string; build_id?: string | null }) {
-  if (input.build_id) {
-    const b = await db.query(`SELECT 1 FROM builds WHERE id = $1 AND idea_id = $2`, [input.build_id, idea.id]);
-    if (!b.rows[0]) throw new HttpError(400, "build_id does not belong to this idea");
-  }
-  const { rows } = await db.query(
-    `INSERT INTO feedback (idea_id, build_id, vote, reason) VALUES ($1,$2,$3,$4) RETURNING *`,
-    [idea.id, input.build_id ?? null, input.vote, input.reason ?? ""],
-  );
-  const score = await db.query<{ score: number }>(
-    `UPDATE ideas SET score = (SELECT coalesce(sum(vote), 0) FROM feedback WHERE idea_id = $1), updated_at = now()
-     WHERE id = $1 RETURNING score`,
-    [idea.id],
-  );
-  return { ...rows[0], idea_score: score.rows[0].score };
-}
-
-export async function recentFeedback(db: Db, limit = 30) {
-  const { rows } = await db.query<{ vote: number; reason: string; title: string; slug: string }>(
-    `SELECT f.vote, f.reason, i.title, i.slug FROM feedback f JOIN ideas i ON i.id = f.idea_id
-     ORDER BY f.created_at DESC LIMIT $1`,
+/** The user's latest ratings with notes, newest first (they replaced 👍/👎 in specbook-010). */
+export async function recentRatings(db: Db, limit = 30) {
+  const { rows } = await db.query<{ stars: number | null; state: string | null; note: string; title: string; slug: string }>(
+    `SELECT r.stars, r.state, r.note, i.title, i.slug FROM ratings r JOIN ideas i ON i.id = r.idea_id
+     WHERE NOT r.sample ORDER BY r.at DESC, r.created_at DESC LIMIT $1`,
     [limit],
   );
   return rows;

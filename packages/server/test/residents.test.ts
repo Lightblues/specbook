@@ -215,7 +215,8 @@ describe("resident files", () => {
   test("the repository's resident files parse", () => {
     const rs = loadResidents(new URL("../../../residents", import.meta.url).pathname);
     assert.ok(rs.length >= 2);
-    for (const r of rs) assert.ok(r.owns.length >= 3 && r.owns.length <= 5, `${r.slug} owns ${r.owns.length}`);
+    // At most five; since specbook-010 a resident may own none (its ideas became projects) and claims captured ideas.
+    for (const r of rs) assert.ok(r.owns.length <= 5, `${r.slug} owns ${r.owns.length}`);
   });
 });
 

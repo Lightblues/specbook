@@ -122,8 +122,9 @@ CREATE INDEX IF NOT EXISTS builds_parent_idx ON builds (parent_build_id) WHERE p
 ALTER TABLE agents DROP CONSTRAINT IF EXISTS agents_role_check;
 ALTER TABLE agents ADD CONSTRAINT agents_role_check CHECK (role IN ('scout','critic','architect','builder','qa','resident'));
 ALTER TABLE ideas DROP CONSTRAINT IF EXISTS ideas_status_check;
+-- active/parked/retired since specbook-010 (projects and externals).
 ALTER TABLE ideas ADD CONSTRAINT ideas_status_check
-  CHECK (status IN ('proposed','captured','debating','shortlisted','building','live','graduated','archived'));
+  CHECK (status IN ('proposed','captured','debating','shortlisted','building','active','live','graduated','archived','parked','retired'));
 ALTER TABLE ideas ADD COLUMN IF NOT EXISTS owner_agent_id uuid REFERENCES agents(id) ON DELETE SET NULL;
 ALTER TABLE ideas ADD COLUMN IF NOT EXISTS proposed_by_agent_id uuid REFERENCES agents(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS ideas_owner_idx ON ideas (owner_agent_id) WHERE owner_agent_id IS NOT NULL;
@@ -189,3 +190,89 @@ CREATE INDEX IF NOT EXISTS agent_actions_agent_idx ON agent_actions (agent_id, c
 -- trigger, the inbox events it was woken for, the failure class and the etho upload state.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS meta jsonb NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS runs_agent_kind_idx ON runs (agent_id, kind, started_at DESC);
+
+-- specbook-010: entries (content.md). The `ideas` table is the entry table: everything that references it
+-- (builds, runs, comments, inbox, releases, residents) keeps working, and `kind` says what an entry is.
+-- The main doc (`index`) stays in ideas.spec_md; topic docs live in entry_docs.
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'idea';
+ALTER TABLE ideas DROP CONSTRAINT IF EXISTS ideas_kind_check;
+ALTER TABLE ideas ADD CONSTRAINT ideas_kind_check CHECK (kind IN ('idea','project','external'));
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS pitch text NOT NULL DEFAULT '';
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS links jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS source text;
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS synced jsonb;
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS added date NOT NULL DEFAULT current_date;
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS meta jsonb NOT NULL DEFAULT '{}';
+-- Slugs an entry was known by before a rename; old URLs and resident references still resolve.
+ALTER TABLE ideas ADD COLUMN IF NOT EXISTS former_slugs text[] NOT NULL DEFAULT '{}';
+CREATE INDEX IF NOT EXISTS ideas_kind_idx ON ideas (kind);
+CREATE UNIQUE INDEX IF NOT EXISTS ideas_source_uniq ON ideas (source) WHERE source LIKE 'baton:%';
+CREATE INDEX IF NOT EXISTS ideas_tags_idx ON ideas USING gin (tags);
+CREATE INDEX IF NOT EXISTS ideas_former_slugs_idx ON ideas USING gin (former_slugs);
+
+-- Topic docs (one level). Their revisions are spec_revisions rows with doc_path = the doc's path.
+CREATE TABLE IF NOT EXISTS entry_docs (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  idea_id    uuid NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+  path       text NOT NULL CHECK (path ~ '^[a-z0-9][a-z0-9-]{0,59}$' AND path <> 'index'),
+  title      text NOT NULL DEFAULT '',
+  body_md    text NOT NULL DEFAULT '',
+  position   integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (idea_id, path)
+);
+ALTER TABLE spec_revisions ADD COLUMN IF NOT EXISTS doc_path text NOT NULL DEFAULT 'index';
+
+-- Typed relations. The target is a slug so a relation may point at an entry that does not exist yet.
+-- origin 'baton' rows belong to the baton sync, which replaces only those.
+CREATE TABLE IF NOT EXISTS entry_relations (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  idea_id    uuid NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+  relation   text NOT NULL CHECK (relation IN ('extends','borrows','revives','similar','spun_off','uses','inspired','graduated_to')),
+  to_slug    text NOT NULL,
+  origin     text NOT NULL DEFAULT 'human' CHECK (origin IN ('human','agent','baton')),
+  note       text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (idea_id, relation, to_slug)
+);
+CREATE INDEX IF NOT EXISTS entry_relations_to_idx ON entry_relations (to_slug);
+
+-- The user's judgment: appended, never overwritten; the newest row is the current rating.
+CREATE TABLE IF NOT EXISTS ratings (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  idea_id    uuid NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+  at         timestamptz NOT NULL DEFAULT now(),
+  stars      smallint CHECK (stars BETWEEN 1 AND 5),
+  state      text CHECK (state IN ('want','tried','using','dropped')),
+  note       text NOT NULL DEFAULT '',
+  sample     boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (stars IS NOT NULL OR state IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS ratings_idea_idx ON ratings (idea_id, at DESC, created_at DESC);
+
+-- Discussion topics: a top-level comment is a topic, open or resolved.
+ALTER TABLE comments ADD COLUMN IF NOT EXISTS topic_state text NOT NULL DEFAULT 'open';
+ALTER TABLE comments DROP CONSTRAINT IF EXISTS comments_topic_state_check;
+ALTER TABLE comments ADD CONSTRAINT comments_topic_state_check CHECK (topic_state IN ('open','resolved'));
+ALTER TABLE comments ADD COLUMN IF NOT EXISTS resolution text;
+ALTER TABLE comments ADD COLUMN IF NOT EXISTS resolved_at timestamptz;
+
+-- Images and attachments: bytes in the private COS bucket (or a local directory without COS), served by signed URL.
+CREATE TABLE IF NOT EXISTS entry_assets (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  idea_id      uuid NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+  name         text NOT NULL CHECK (name ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  storage_key  text NOT NULL,
+  content_type text NOT NULL,
+  bytes        bigint NOT NULL,
+  sha256       text NOT NULL,
+  uploaded_by  text NOT NULL DEFAULT 'human',
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (idea_id, name)
+);
+
+ALTER TABLE inbox_events DROP CONSTRAINT IF EXISTS inbox_events_kind_check;
+ALTER TABLE inbox_events ADD CONSTRAINT inbox_events_kind_check
+  CHECK (kind IN ('comment','mention','feedback','review','proposal_approved','owner_assigned','rating','owner_released'));

@@ -7,16 +7,15 @@ import { readFileSync } from "node:fs";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 
-test("idea cards can shrink and wrap long titles", () => {
-  const src = read("../src/pages/ideas.tsx");
-  assert.match(src, /<li key=\{idea\.id\} className="min-w-0">/);
-  assert.match(src, /grid grid-cols-1 gap-3 md:grid-cols-2/);
+test("entry cards can shrink and wrap long titles", () => {
+  const src = read("../src/pages/entries.tsx");
+  assert.match(src, /<li key=\{e\.id\} className="min-w-0">/);
+  assert.match(src, /grid grid-cols-1 gap-3 sm:grid-cols-\[repeat\(auto-fill,minmax\(300px,1fr\)\)\]/);
   assert.match(src, /<h2 className="line-clamp-2 font-semibold break-words"/);
-  assert.doesNotMatch(src, /<h2 className="truncate font-semibold">\{idea\.title\}/);
 });
 
-test("idea header keeps a usable title width before wrapping the status control", () => {
-  assert.match(read("../src/pages/idea.tsx"), /min-w-0 flex-\[1_1_20rem\]/);
+test("entry page keeps the main column shrinkable beside the side column", () => {
+  assert.match(read("../src/pages/entry.tsx"), /md:grid-cols-\[minmax\(0,1fr\)_16\.25rem\]/);
 });
 
 test("seed ideas are complete and carry all six spec sections", async () => {

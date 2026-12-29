@@ -32,7 +32,7 @@ export function RunPage() {
           <dt className="muted">Agent</dt>
           <dd>{r.agent_slug ? <Link className="text-indigo-600 underline dark:text-indigo-400" to={`/agents/${r.agent_slug}`}>{r.agent_name ?? r.agent_slug}</Link> : "—"}</dd>
           <dt className="muted">Idea</dt>
-          <dd>{r.idea_slug ? <Link className="text-indigo-600 underline dark:text-indigo-400" to={`/ideas/${r.idea_slug}`}>{r.idea_title}</Link> : "—"}</dd>
+          <dd>{r.idea_slug ? <Link className="text-indigo-600 underline dark:text-indigo-400" to={`/e/${r.idea_slug}`}>{r.idea_title}</Link> : "—"}</dd>
           {r.build_id && r.idea_slug && (
             <>
               <dt className="muted">Build</dt>

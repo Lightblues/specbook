@@ -5,9 +5,33 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { debate, scoutCapture, type AgoraDeps } from "./agora.ts";
 import type { BuildExecutor } from "./executor.ts";
+import { findAsset, MAX_ASSET_BYTES, putAsset, type BlobStore } from "./assets.ts";
+import type { BatonSource, BatonSyncReport } from "./baton-sync.ts";
+import { startBatonSync, syncBaton } from "./baton-sync.ts";
+import {
+  addRating,
+  addRelation,
+  approveProposal,
+  getDoc,
+  KINDS,
+  LINK_KINDS,
+  listDocs,
+  listEntries,
+  listRatings,
+  normalizeLinks,
+  normalizeRelations,
+  putDoc,
+  RATING_STATES,
+  relatedOf,
+  RELATIONS,
+  removeRelation,
+  setTopicState,
+  SORTS,
+  type Kind,
+  type RatingState,
+} from "./entries.ts";
 import {
   addComment,
-  addFeedback,
   createAgent,
   createIdea,
   findAgent,
@@ -30,7 +54,7 @@ import {
   updateIdea,
 } from "./store.ts";
 import { agentApi } from "./agent-api.ts";
-import { addSpecRevision, createAgentToken, listSpecRevisions, fanOutComment, fanOutFeedback, ideaWithTimeline, listAgentTokens, revokeAgentToken, setOwner } from "./platform.ts";
+import { addSpecRevision, createAgentToken, entryDetail, listSpecRevisions, fanOutComment, listAgentTokens, revokeAgentToken, setOwner } from "./platform.ts";
 import type { ReleaseService } from "./release.ts";
 import { loadResidents, syncResidents } from "./residents/config.ts";
 import { residentStatus, type ResidentRuntime } from "./residents/runtime.ts";
@@ -72,6 +96,12 @@ export interface AppOptions extends AgoraDeps {
   residents?: { runtime: ResidentRuntime | null; configDir: string | null } | null;
   /** What /health and /api/version report about the server. */
   server?: { version: string; commit: string | null; startedAt: string };
+  /** Where `POST /api/sync/baton` reads baton's project list (baton-sync.ts). Without one it answers 503. */
+  baton?: BatonSource | null;
+  /** When set with `baton`, the app also syncs on start and every this many ms (main.ts: 6 h). */
+  batonEveryMs?: number;
+  /** Entry assets (COS, or local files). Without one, uploads answer 503. */
+  blobs?: BlobStore | null;
 }
 
 // ---------- input validation (small, explicit; no schema library) ----------
@@ -81,6 +111,19 @@ type Body = Record<string, unknown>;
 async function body(c: Context): Promise<Body> {
   try {
     const b = await c.req.json();
+    if (b && typeof b === "object" && !Array.isArray(b)) return b as Body;
+  } catch {
+    // fall through
+  }
+  throw new HttpError(400, "request body must be a JSON object");
+}
+
+/** A JSON object body that may also be empty ({}). */
+async function optionalBody(c: Context): Promise<Body> {
+  const raw = await c.req.text();
+  if (!raw.trim()) return {};
+  try {
+    const b = JSON.parse(raw);
     if (b && typeof b === "object" && !Array.isArray(b)) return b as Body;
   } catch {
     // fall through
@@ -111,7 +154,36 @@ function tags(b: Body): string[] | undefined {
   const v = b.tags;
   if (v === undefined) return undefined;
   if (!Array.isArray(v) || !v.every((t) => typeof t === "string")) throw new HttpError(400, "tags must be an array of strings");
-  return v.map((t) => t.trim()).filter(Boolean).slice(0, 20);
+  return v as string[];
+}
+
+function dateParam(b: Body, key: string): string | undefined {
+  const v = str(b, key, { max: 40 });
+  if (v === undefined) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}/.test(v) || Number.isNaN(Date.parse(v))) throw new HttpError(400, `${key} must be a date (YYYY-MM-DD)`);
+  return v;
+}
+
+/** The fields an entry write accepts (POST and PATCH of /api/entries and /api/ideas). */
+function entryFields(b: Body) {
+  return {
+    slug: str(b, "slug", { max: 60 }),
+    summary: str(b, "summary", { max: 2000 }),
+    source_url: url(b, "source_url"),
+    source_kind: oneOf(b, "source_kind", SOURCE_KINDS),
+    status: oneOf(b, "status", IDEA_STATUSES),
+    tags: tags(b),
+    kind: oneOf(b, "kind", KINDS),
+    pitch: str(b, "pitch", { max: 300 }),
+    links: b.links === undefined ? undefined : normalizeLinks(b.links),
+    source: b.source === null ? null : str(b, "source", { max: 300 }),
+    added: dateParam(b, "added"),
+  };
+}
+
+/** Ratings are the human's: a request that carries an agent's bearer token is refused. */
+function requireHuman(c: Context) {
+  if (/^Bearer\s/i.test(c.req.header("authorization") ?? "")) throw new HttpError(403, "only the human rates entries");
 }
 
 function bool(b: Body, key: string): boolean | undefined {
@@ -193,6 +265,12 @@ export function createApp(opts: AppOptions) {
   app.get("/api/meta", (c) =>
     c.json({
       statuses: IDEA_STATUSES,
+      kinds: KINDS,
+      relations: RELATIONS,
+      rating_states: RATING_STATES,
+      link_kinds: LINK_KINDS,
+      assets: opts.blobs ? opts.blobs.kind : null,
+      baton_sync: Boolean(opts.baton),
       source_kinds: SOURCE_KINDS,
       roles: ROLES,
       harnesses: HARNESSES,
@@ -210,6 +288,7 @@ export function createApp(opts: AppOptions) {
     const q = c.req.query();
     return c.json(
       await listIdeas(db, {
+        kind: q.kind || undefined,
         status: q.status || undefined,
         source_kind: q.source_kind || undefined,
         q: q.q || undefined,
@@ -218,54 +297,162 @@ export function createApp(opts: AppOptions) {
     );
   });
 
-  app.post("/api/ideas", async (c) => {
+  const createEntry = async (c: Context) => {
     const b = await body(c);
+    const relations = b.relations === undefined ? [] : normalizeRelations(b.relations);
     const idea = await createIdea(db, {
       title: str(b, "title", { required: true, max: 200 })!.trim(),
-      slug: str(b, "slug", { max: 60 }),
-      summary: str(b, "summary", { max: 2000 }),
-      source_url: url(b, "source_url"),
-      source_kind: oneOf(b, "source_kind", SOURCE_KINDS),
-      spec_md: str(b, "spec_md", { max: 100_000 }),
-      status: oneOf(b, "status", IDEA_STATUSES),
-      tags: tags(b),
+      spec_md: str(b, "spec_md", { max: 100_000 }) ?? str(b, "body_md", { max: 100_000 }),
+      ...entryFields(b),
     });
+    for (const r of relations) await addRelation(db, idea, r);
     return c.json(idea, 201);
-  });
+  };
+  app.post("/api/ideas", createEntry);
+  app.post("/api/entries", createEntry);
 
-  app.get("/api/ideas/:idOrSlug", async (c) => c.json(await ideaWithTimeline(db, c.req.param("idOrSlug"))));
+  app.get("/api/ideas/:idOrSlug", async (c) => c.json(await entryDetail(db, c.req.param("idOrSlug"))));
+  app.get("/api/entries/:idOrSlug", async (c) => c.json(await entryDetail(db, c.req.param("idOrSlug"))));
 
   // Spec history with bodies, newest first (read-only: the web UI shows revisions and their diffs).
   app.get("/api/ideas/:idOrSlug/spec-revisions", async (c) => {
     const idea = await findIdea(db, c.req.param("idOrSlug"));
-    return c.json(await listSpecRevisions(db, idea.id, true));
+    return c.json(await listSpecRevisions(db, idea.id, true, c.req.query("doc") || "index"));
   });
 
-  app.patch("/api/ideas/:idOrSlug", async (c) => {
+  const patchEntry = async (c: Context) => {
     const b = await body(c);
     const title = str(b, "title", { max: 200 });
     if (title !== undefined && !title.trim()) throw new HttpError(400, "title must not be empty");
     const specMd = str(b, "spec_md", { max: 100_000 });
-    const before = specMd === undefined ? null : await findIdea(db, c.req.param("idOrSlug"));
-    const idea = await updateIdea(db, c.req.param("idOrSlug"), {
-      title: title?.trim(),
-      slug: str(b, "slug", { max: 60 }),
-      summary: str(b, "summary", { max: 2000 }),
-      source_url: url(b, "source_url"),
-      source_kind: oneOf(b, "source_kind", SOURCE_KINDS),
-      spec_md: specMd,
-      status: oneOf(b, "status", IDEA_STATUSES),
-      tags: tags(b),
-    });
+    const before = specMd === undefined ? null : await findIdea(db, c.req.param("idOrSlug")!);
+    const idea = await updateIdea(db, c.req.param("idOrSlug")!, { title: title?.trim(), spec_md: specMd, ...entryFields(b) });
     // Every spec write is a revision (§1A); a human edit records itself as one too.
     if (before && specMd !== before.spec_md)
       await addSpecRevision(db, idea.id, { author_type: "human", body_md: specMd!, note: str(b, "note", { max: 500 }) ?? "edited by human" });
     return c.json(idea);
+  };
+  app.patch("/api/ideas/:idOrSlug", patchEntry);
+  app.patch("/api/entries/:idOrSlug", patchEntry);
+
+  // Entries (specbook-010): list with facets, ratings, relations, docs, assets, topics, proposal approval.
+  app.get("/api/entries", async (c) => {
+    const q = c.req.query();
+    const stars = intParam(q.min_stars);
+    if (q.kind && !KINDS.includes(q.kind as Kind)) throw new HttpError(400, `kind must be one of ${KINDS.join(", ")}`);
+    if (q.state && !RATING_STATES.includes(q.state as RatingState)) throw new HttpError(400, `state must be one of ${RATING_STATES.join(", ")}`);
+    if (q.sort && !SORTS.includes(q.sort as never)) throw new HttpError(400, `sort must be one of ${SORTS.join(", ")}`);
+    const rows = await listEntries(db, {
+      q: q.q || undefined,
+      kind: (q.kind as Kind) || undefined,
+      tags: c.req.queries("tag")?.filter(Boolean),
+      area: q.area || undefined,
+      minStars: stars,
+      state: (q.state as RatingState) || undefined,
+      status: q.status || undefined,
+      sort: (q.sort as (typeof SORTS)[number]) || undefined,
+      limit: intParam(q.limit),
+    });
+    // The list never carries bodies (the page fetches one entry).
+    return c.json(q.body === "1" ? rows : rows.map(({ spec_md: _s, ...r }) => r));
   });
 
-  // Comments
-  app.post("/api/ideas/:idOrSlug/comments", async (c) => {
+  app.get("/api/entries/:idOrSlug/ratings", async (c) => c.json(await listRatings(db, (await findIdea(db, c.req.param("idOrSlug"))).id)));
+  app.post("/api/entries/:idOrSlug/ratings", async (c) => {
+    requireHuman(c);
     const idea = await findIdea(db, c.req.param("idOrSlug"));
+    const b = await body(c);
+    if (b.stars !== undefined && b.stars !== null && typeof b.stars !== "number") throw new HttpError(400, "stars must be a number 1-5");
+    const rating = await addRating(db, idea, {
+      stars: (b.stars as number | null | undefined) ?? null,
+      state: oneOf(b, "state", RATING_STATES) ?? null,
+      note: str(b, "note", { max: 1000 }),
+    });
+    return c.json(rating, 201);
+  });
+
+  app.post("/api/entries/:idOrSlug/approve", async (c) => {
+    requireHuman(c);
+    const note = str(await optionalBody(c), "note", { max: 500 }) ?? "";
+    return c.json(await approveProposal(db, c.req.param("idOrSlug"), note));
+  });
+
+  app.get("/api/entries/:idOrSlug/related", async (c) => c.json(await relatedOf(db, await findIdea(db, c.req.param("idOrSlug")))));
+  app.post("/api/entries/:idOrSlug/relations", async (c) => {
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    const [r] = normalizeRelations([await body(c)]);
+    return c.json(await addRelation(db, idea, r), 201);
+  });
+  app.delete("/api/entries/:idOrSlug/relations", async (c) => {
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    const b = await body(c);
+    const relation = oneOf(b, "relation", RELATIONS, true)!;
+    const to = str(b, "to", { required: true, max: 60 })!;
+    if (!(await removeRelation(db, idea.id, relation, to))) throw new HttpError(404, "no such relation");
+    return c.json({ removed: true });
+  });
+
+  app.get("/api/entries/:idOrSlug/docs", async (c) => c.json(await listDocs(db, await findIdea(db, c.req.param("idOrSlug")))));
+  app.get("/api/entries/:idOrSlug/docs/:path", async (c) => c.json(await getDoc(db, await findIdea(db, c.req.param("idOrSlug")), c.req.param("path"))));
+  app.put("/api/entries/:idOrSlug/docs/:path", async (c) => {
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    const b = await body(c);
+    const rev = await putDoc(db, idea, c.req.param("path"), {
+      body_md: str(b, "body_md", { required: true, max: 200_000 })!,
+      title: str(b, "title", { max: 200 }),
+      note: str(b, "note", { max: 500 }) ?? "edited by human",
+      author_type: "human",
+    });
+    return c.json(rev, 201);
+  });
+
+  app.post("/api/entries/:idOrSlug/assets", async (c) => {
+    if (!opts.blobs) throw new HttpError(503, "asset storage is not configured on this server");
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    if (Number(c.req.header("content-length") ?? 0) > MAX_ASSET_BYTES + 1024 * 1024) throw new HttpError(413, `asset is larger than ${MAX_ASSET_BYTES} bytes`);
+    const form = (await c.req.parseBody().catch(() => {
+      throw new HttpError(400, "send multipart/form-data with `file` (and optional `name`)");
+    })) as Record<string, string | File>;
+    const file = form.file;
+    if (!(file instanceof File)) throw new HttpError(400, "`file` must be a file");
+    const name = typeof form.name === "string" && form.name ? form.name : file.name;
+    const row = await putAsset(db, opts.blobs, idea, name, new Uint8Array(await file.arrayBuffer()), "human", file.type);
+    return c.json({ ...row, ref: `assets/${row.name}` }, 201);
+  });
+  app.get("/api/entries/:idOrSlug/assets/:name", async (c) => {
+    if (!opts.blobs) throw new HttpError(503, "asset storage is not configured on this server");
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    const a = await findAsset(db, idea.id, c.req.param("name"));
+    const signed = opts.blobs.url(a.storage_key, a.sha256.slice(0, 12));
+    if (signed) {
+      c.header("cache-control", "private, max-age=3600");
+      return c.redirect(signed, 302);
+    }
+    return new Response((await opts.blobs.read(a.storage_key)) as unknown as BodyInit, {
+      headers: { "content-type": a.content_type, "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" },
+    });
+  });
+
+  const topic = (state: "open" | "resolved") => async (c: Context) => {
+    const idea = await findIdea(db, c.req.param("idOrSlug")!);
+    const b = await optionalBody(c);
+    return c.json(await setTopicState(db, idea.id, c.req.param("id")!, state, state === "resolved" ? (str(b, "resolution", { max: 2000 }) ?? null) : null));
+  };
+  app.post("/api/entries/:idOrSlug/comments/:id/resolve", topic("resolved"));
+  app.post("/api/entries/:idOrSlug/comments/:id/reopen", topic("open"));
+
+  let lastBatonSync: BatonSyncReport | null = null;
+  app.post("/api/sync/baton", async (c) => {
+    if (!opts.baton) throw new HttpError(503, "baton sync is not configured on this server");
+    lastBatonSync = await syncBaton(db, await opts.baton());
+    return c.json(lastBatonSync);
+  });
+  app.get("/api/sync/baton", (c) => c.json(lastBatonSync ?? { at: null }));
+  if (opts.baton && opts.batonEveryMs) startBatonSync(db, opts.baton, { everyMs: opts.batonEveryMs, onReport: (r) => (lastBatonSync = r) });
+
+  // Comments
+  const postComment = async (c: Context) => {
+    const idea = await findIdea(db, c.req.param("idOrSlug")!);
     const b = await body(c);
     const authorType = oneOf(b, "author_type", ["human", "agent"] as const) ?? "human";
     const round = b.round;
@@ -306,18 +493,14 @@ export function createApp(opts: AppOptions) {
       }
     }
     return c.json(cmd ? { ...comment, rebuild } : comment, 201);
-  });
+  };
+  app.post("/api/ideas/:idOrSlug/comments", postComment);
+  app.post("/api/entries/:idOrSlug/comments", postComment);
 
-  // Feedback
-  app.post("/api/ideas/:idOrSlug/feedback", async (c) => {
-    const idea = await findIdea(db, c.req.param("idOrSlug"));
-    const b = await body(c);
-    if (b.vote !== 1 && b.vote !== -1) throw new HttpError(400, "vote must be 1 or -1");
-    const fb = await addFeedback(db, idea, { vote: b.vote, reason: str(b, "reason", { max: 500 }), build_id: str(b, "build_id") });
-    // A 👍 on a resident's proposal approves it; any vote lands in the owner's inbox.
-    const { approved } = await fanOutFeedback(db, idea.id, fb);
-    return c.json({ ...fb, proposal_approved: approved }, 201);
-  });
+  // 👍/👎 are gone (specbook-010): the user's judgment is a rating, approving a proposal its own action.
+  app.post("/api/ideas/:idOrSlug/feedback", (c) =>
+    c.json({ error: "feedback votes were removed: POST /api/entries/:slug/ratings {stars, state, note}; approve a proposal with POST /api/entries/:slug/approve" }, 410),
+  );
 
   // Builds: queued, then executed by the in-process executor (unless run: false or no executor)
   app.get("/api/builds", async (c) => {
@@ -499,7 +682,7 @@ export function createApp(opts: AppOptions) {
   });
 
   // Agent API: bearer token, mounted under /api/agent (agent-api.ts)
-  app.route("/api/agent", agentApi({ db, releases: opts.releases ?? null }));
+  app.route("/api/agent", agentApi({ db, releases: opts.releases ?? null, blobs: opts.blobs ?? null }));
 
   // Agora triggers (manual / API)
   app.post("/api/agora/scout", async (c) => {

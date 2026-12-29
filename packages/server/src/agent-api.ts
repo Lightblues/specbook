@@ -7,8 +7,9 @@ import type { Db } from "./db/index.ts";
 import {
   authenticateToken,
   claimIdea,
+  entryDetail,
   fanOutComment,
-  ideaWithTimeline,
+  requireOwner,
   listInbox,
   listSpecRevisions,
   markInboxRead,
@@ -20,6 +21,8 @@ import {
   updateSpec,
   type AgentPrincipal,
 } from "./platform.ts";
+import { MAX_ASSET_BYTES, putAsset, type BlobStore } from "./assets.ts";
+import { addRelation, getDoc, KINDS, listDocs, listEntries, normalizeRelations, putDoc, relatedOf, type Kind } from "./entries.ts";
 import { MAX_RELEASE_BYTES, type ReleaseMeta, type ReleaseService } from "./release.ts";
 import { addComment, findIdea, IDEA_STATUSES, listIdeas } from "./store.ts";
 import { HttpError, UUID_RE } from "./util.ts";
@@ -57,7 +60,7 @@ function num(b: Body, key: string): number | null {
   return n;
 }
 
-export function agentApi(o: { db: Db; releases: ReleaseService | null }) {
+export function agentApi(o: { db: Db; releases: ReleaseService | null; blobs?: BlobStore | null }) {
   const { db } = o;
   const api = new Hono<Env>();
 
@@ -108,7 +111,67 @@ export function agentApi(o: { db: Db; releases: ReleaseService | null }) {
     return c.json(rows.map(({ spec_md: _s, ...i }) => i));
   });
 
-  api.get("/ideas/:idOrSlug", async (c) => c.json(await ideaWithTimeline(db, c.req.param("idOrSlug"))));
+  api.get("/ideas/:idOrSlug", async (c) => c.json(await entryDetail(db, c.req.param("idOrSlug"))));
+
+  // Search every entry (ideas, projects, externals): before designing something, look for similar entries.
+  api.get("/entries", async (c) => {
+    const q = c.req.query();
+    if (q.kind && !KINDS.includes(q.kind as Kind)) throw new HttpError(400, `kind must be one of ${KINDS.join(", ")}`);
+    const rows = await listEntries(db, { q: q.q || undefined, kind: (q.kind as Kind) || undefined, tags: c.req.queries("tag")?.filter(Boolean), limit: q.limit ? Number.parseInt(q.limit, 10) : undefined });
+    return c.json(rows.map(({ spec_md: _s, ...r }) => r));
+  });
+  api.get("/entries/:idOrSlug/related", async (c) => c.json(await relatedOf(db, await findIdea(db, c.req.param("idOrSlug")))));
+
+  // Docs: `index` is the main doc (same as /spec); topic docs are one level. Writes are the owner's.
+  api.get("/ideas/:idOrSlug/docs", async (c) => c.json(await listDocs(db, await findIdea(db, c.req.param("idOrSlug")))));
+  api.get("/ideas/:idOrSlug/docs/:path", async (c) => c.json(await getDoc(db, await findIdea(db, c.req.param("idOrSlug")), c.req.param("path"))));
+  api.put("/ideas/:idOrSlug/docs/:path", async (c) => {
+    const p = c.get("agent");
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    requireOwner(idea, p, "write its docs");
+    const b = await jsonBody(c);
+    const note = str(b, "note", { required: true, max: 500 })!.trim();
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      const rev = await putDoc(client, idea, c.req.param("path"), {
+        body_md: str(b, "body_md", { required: true, max: 200_000 })!,
+        title: str(b, "title", { max: 200 }),
+        note,
+        author_type: "agent",
+        agent_id: p.agent.id,
+      });
+      await recordAction(client, p, rev.path === "index" ? "spec_update" : "doc_update", { idea_id: idea.id, ref: rev.id, detail: { note, path: rev.path } });
+      await client.query("COMMIT");
+      return c.json(rev, 201);
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
+
+  // multipart/form-data: `file`, optional `name`. Referenced from Markdown as assets/<name>.
+  api.post("/ideas/:idOrSlug/assets", async (c) => {
+    if (!o.blobs) throw new HttpError(503, "asset storage is not configured on this server");
+    const p = c.get("agent");
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    requireOwner(idea, p, "upload assets");
+    if (Number(c.req.header("content-length") ?? 0) > MAX_ASSET_BYTES + 1024 * 1024) throw new HttpError(413, `asset is larger than ${MAX_ASSET_BYTES} bytes`);
+    let form: Record<string, string | File>;
+    try {
+      form = (await c.req.parseBody()) as Record<string, string | File>;
+    } catch {
+      throw new HttpError(400, "send multipart/form-data with `file` (and optional `name`)");
+    }
+    const file = form.file;
+    if (!(file instanceof File)) throw new HttpError(400, "`file` must be a file");
+    const name = typeof form.name === "string" && form.name ? form.name : file.name;
+    const row = await putAsset(db, o.blobs, idea, name, new Uint8Array(await file.arrayBuffer()), p.agent.slug, file.type);
+    await recordAction(db, p, "asset_add", { idea_id: idea.id, ref: row.id, detail: { name: row.name, bytes: row.bytes } });
+    return c.json({ ...row, ref: `assets/${row.name}` }, 201);
+  });
 
   api.get("/ideas/:idOrSlug/spec", async (c) => {
     const idea = await findIdea(db, c.req.param("idOrSlug"));
@@ -155,15 +218,18 @@ export function agentApi(o: { db: Db; releases: ReleaseService | null }) {
     if (tags !== undefined && (!Array.isArray(tags) || !tags.every((t) => typeof t === "string"))) throw new HttpError(400, "tags must be an array of strings");
     const src = str(b, "source_url", { max: 2000 });
     if (src && !/^https?:\/\//i.test(src)) throw new HttpError(400, "source_url must be an http(s) URL");
+    const relations = b.relations === undefined ? [] : normalizeRelations(b.relations);
     const idea = await proposeIdea(db, c.get("agent"), {
       title: str(b, "title", { required: true, max: 200 })!.trim(),
       slug: str(b, "slug", { max: 60 }),
       summary: str(b, "summary", { max: 2000 }),
+      pitch: str(b, "pitch", { max: 300 }),
       spec_md: str(b, "spec_md", { max: 100_000 }),
-      tags: (tags as string[] | undefined)?.map((t) => t.trim()).filter(Boolean).slice(0, 20),
+      tags: tags as string[] | undefined,
       source_url: src || null,
       note: str(b, "note", { max: 500 }),
     });
+    for (const r of relations) await addRelation(db, idea, r, "agent");
     return c.json(idea, 201);
   });
 

@@ -193,7 +193,7 @@ describe("agent platform against specbook_test", { skip: url ? false : "no SPECB
     assert.deepEqual(hist.map((r: any) => r.body_md), ["# v3", "# v2\n\n- more"]);
   });
 
-  test("inbox fan-out: human comment, @mention, agent comment, feedback; mark read", async () => {
+  test("inbox fan-out: human comment, @mention, agent comment, rating; mark read", async () => {
     await req("POST", "/api/agent/inbox/read", { token: alice, body: { all: true } });
     await req("POST", "/api/agent/inbox/read", { token: bob, body: { all: true } });
     const idea = await newIdea("Fan Out", "resident-a");
@@ -205,14 +205,14 @@ describe("agent platform against specbook_test", { skip: url ? false : "no SPECB
     const bc = await req("POST", `/api/agent/ideas/${idea.slug}/comments`, { token: bob, body: { body_md: "Purple is fine." } });
     assert.equal(bc.status, 201);
     assert.equal(bc.json.author_type, "agent");
-    await human("POST", `/api/ideas/${idea.slug}/feedback`, { vote: -1, reason: "too slow" });
+    await human("POST", `/api/entries/${idea.slug}/ratings`, { stars: 2, state: "tried", note: "too slow" });
     // The owner's own comment does not notify the owner.
     await req("POST", `/api/agent/ideas/${idea.slug}/comments`, { token: alice, body: { body_md: "On it.", parent_id: bc.json.id } });
 
     a = await inbox(alice);
-    assert.deepEqual(a.map((e) => e.kind), ["owner_assigned", "comment", "mention", "comment", "feedback"]);
+    assert.deepEqual(a.map((e) => e.kind), ["owner_assigned", "comment", "mention", "comment", "rating"]);
     assert.equal(a[3].actor, "resident-b");
-    assert.equal(a[4].summary, "-1: too slow");
+    assert.equal(a[4].summary, 'Rated "Fan Out": 2/5 · tried · too slow');
     const b = await inbox(bob);
     assert.deepEqual(b.map((e) => [e.kind, e.idea_slug]), [["mention", idea.slug]]);
 
@@ -224,7 +224,7 @@ describe("agent platform against specbook_test", { skip: url ? false : "no SPECB
     assert.equal((await req("GET", "/api/agent/me", { token: alice })).json.unread, 3);
   });
 
-  test("proposal -> human 👍 -> owned idea and proposal_approved", async () => {
+  test("proposal -> human approve -> owned idea and proposal_approved", async () => {
     await req("POST", "/api/agent/inbox/read", { token: bob, body: { all: true } });
     const p = await req("POST", "/api/agent/ideas", { token: bob, body: { title: "Bob's Proposal", summary: "a tiny thing", spec_md: "# P", tags: ["x"] } });
     assert.equal(p.status, 201);
@@ -233,16 +233,19 @@ describe("agent platform against specbook_test", { skip: url ? false : "no SPECB
     assert.equal((await req("POST", `/api/agent/ideas/${p.json.slug}/claim`, { token: alice })).status, 409, "a proposal cannot be claimed");
     // A human comment on a proposal reaches its proposer.
     await human("POST", `/api/ideas/${p.json.slug}/comments`, { body_md: "why?" });
-    // A 👎 does not approve.
-    await human("POST", `/api/ideas/${p.json.slug}/feedback`, { vote: -1 });
+    // A rating is a judgment, not an approval.
+    await human("POST", `/api/entries/${p.json.slug}/ratings`, { stars: 4 });
     assert.equal((await human("GET", `/api/ideas/${p.json.slug}`)).json.status, "proposed");
-    const up = await human("POST", `/api/ideas/${p.json.slug}/feedback`, { vote: 1, reason: "go" });
-    assert.equal(up.json.proposal_approved, true);
+    // Ratings are the human's: an agent token is refused.
+    assert.equal((await req("POST", `/api/entries/${p.json.slug}/ratings`, { token: bob, body: { stars: 5 } })).status, 403);
+    const up = await human("POST", `/api/entries/${p.json.slug}/approve`, { note: "go" });
+    assert.equal(up.status, 200);
+    assert.equal((await human("POST", `/api/entries/${p.json.slug}/approve`)).status, 409, "only a proposal can be approved");
     const d = (await human("GET", `/api/ideas/${p.json.slug}`)).json;
     assert.equal(d.status, "captured");
     assert.equal(d.owner.slug, "resident-b");
     assert.equal(d.proposed_by.slug, "resident-b");
-    assert.deepEqual((await inbox(bob)).map((e) => e.kind), ["comment", "feedback", "proposal_approved"]);
+    assert.deepEqual((await inbox(bob)).map((e) => e.kind), ["comment", "proposal_approved"]);
     assert.equal((await req("PUT", `/api/agent/ideas/${p.json.slug}/spec`, { token: bob, body: { body_md: "# P2", note: "after approval" } })).status, 201);
   });
 

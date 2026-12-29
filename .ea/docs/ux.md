@@ -1,6 +1,6 @@
 # Web UX (target)
 
-Status: **agreed 2026-12-29** (S008–S011); the reference rendering is [`prototype/preview.html`](prototype/README.md)
+Status: **agreed 2026-12-29** (S008–S011), **built** by `specbook-010` (rating states shown in English: Want, Tried, Using, Dropped); the reference rendering is [`prototype/preview.html`](prototype/README.md)
 (published at `https://sonar.easonsi.site/a/specbook/entry-prototype.html`). Data: [`content.md`](content.md).
 Priority now: the entry list and the entry page. Residents, Activity and a user page (`/me`, "Needs you") stay
 as they are and are redesigned later.

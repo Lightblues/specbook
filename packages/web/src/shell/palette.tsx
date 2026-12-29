@@ -10,7 +10,7 @@ import { SearchIcon } from "./icons.tsx";
 type Scope = "all" | "idea" | "build" | "agent";
 const SCOPES: { key: Scope; label: string; group: string }[] = [
   { key: "all", label: "All", group: "" },
-  { key: "idea", label: "Ideas", group: "Recent ideas" },
+  { key: "idea", label: "Entries", group: "Recent entries" },
   { key: "build", label: "Builds", group: "Recent builds" },
   { key: "agent", label: "Agents", group: "Agents" },
 ];
@@ -30,7 +30,7 @@ interface Row {
 
 // Monochrome glyphs that read without colour.
 const BUILD_GLYPH: Record<string, string> = { queued: "○", running: "◑", qa: "◑", live: "●", succeeded: "●", failed: "⊘", timeout: "⊘", stopped: "⊘" };
-const IDEA_GLYPH: Record<string, string> = { proposed: "◌", captured: "○", debating: "◑", shortlisted: "◈", building: "◑", live: "●", graduated: "●", archived: "⊘" };
+const IDEA_GLYPH: Record<string, string> = { proposed: "◌", captured: "○", debating: "◑", shortlisted: "◈", building: "◑", live: "●", graduated: "●", archived: "⊘", active: "●", parked: "◌", retired: "⊘" };
 
 function rows(ideas: Idea[], builds: Build[], agents: Agent[]): Row[] {
   const out: Row[] = [];
@@ -38,12 +38,12 @@ function rows(ideas: Idea[], builds: Build[], agents: Agent[]): Row[] {
     out.push({
       kind: "idea",
       key: i.id,
-      to: `/ideas/${i.slug}`,
+      to: `/e/${i.slug}`,
       glyph: IDEA_GLYPH[i.status] ?? "○",
       title: i.title,
-      meta: `${i.slug} · ${i.status}`,
+      meta: `${i.kind ?? "idea"} · ${i.slug} · ${i.status}`,
       time: i.updated_at,
-      hay: `idea ${i.slug} ${i.title} ${i.status} ${i.source_kind} ${i.tags.join(" ")}`.toLowerCase(),
+      hay: `${i.kind ?? "idea"} ${i.slug} ${i.title} ${i.pitch ?? ""} ${i.status} ${i.tags.join(" ")}`.toLowerCase(),
     });
   for (const b of builds)
     out.push({
@@ -84,7 +84,7 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    void Promise.all([api<Idea[]>("/api/ideas?limit=200"), api<Build[]>("/api/builds?limit=100"), api<Agent[]>("/api/agents")])
+    void Promise.all([api<Idea[]>("/api/entries?limit=500"), api<Build[]>("/api/builds?limit=100"), api<Agent[]>("/api/agents")])
       .then(([ideas, builds, agents]) => alive && setData({ ideas, builds, agents }))
       .catch(() => {});
     requestAnimationFrame(() => input.current?.focus());

@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { LocalRunner } from "@specbook/runner";
 import { createApp } from "./app.ts";
+import { blobsFromEnv } from "./assets.ts";
+import { batonCli } from "./baton-sync.ts";
 import { BuildExecutor } from "./executor.ts";
 import { migrate, openDb, seedAgents } from "./db/index.ts";
 import { omniRouterLlm } from "./llm.ts";
@@ -114,6 +116,11 @@ const app = createApp({
   runsDir,
   executor,
   releases,
+  // Projects come from baton (`baton projects --json`): on start, every 6 h, and POST /api/sync/baton.
+  baton: env.SPECBOOK_BATON_SYNC === "off" ? null : batonCli(env.BATON_BIN ?? "baton"),
+  batonEveryMs: 6 * 3600_000,
+  // Entry assets: the private COS bucket when SPECBOOK_COS_* is set, else files under SPECBOOK_ASSETS_DIR.
+  blobs: blobsFromEnv(env, env.SPECBOOK_ASSETS_DIR ?? "/data/specbook/assets"),
   residents: { runtime: residentRuntime, configDir: residentsConfig },
   autoRebuildCap: env.SPECBOOK_AUTO_REBUILD_CAP ? Number(env.SPECBOOK_AUTO_REBUILD_CAP) : undefined,
   security: {

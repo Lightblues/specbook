@@ -1,5 +1,4 @@
-import { marked } from "marked";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ETHO_URL, type IdeaStatus } from "./lib/api.ts";
 
 const STATUS_STYLE: Record<IdeaStatus, string> = {
@@ -11,6 +10,9 @@ const STATUS_STYLE: Record<IdeaStatus, string> = {
   live: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300",
   graduated: "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-300",
   archived: "bg-zinc-200 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-500",
+  active: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300",
+  parked: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
+  retired: "bg-zinc-200 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-500",
 };
 
 export function StatusBadge({ status }: { status: string }) {
@@ -41,18 +43,8 @@ export function Pill({ children }: { children: ReactNode }) {
   );
 }
 
-marked.setOptions({ gfm: true, breaks: false });
-
-/** Renders markdown with raw HTML escaped (agent and scraped text is untrusted). */
-export function Markdown({ text, className = "" }: { text: string; className?: string }) {
-  const html = useMemo(() => {
-    const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    const out = marked.parse(escaped, { async: false });
-    // Drop javascript: links the markdown itself may carry.
-    return out.replace(/href="\s*javascript:[^"]*"/gi, 'href="#"');
-  }, [text]);
-  return <div className={`prose-md break-words ${className}`} dangerouslySetInnerHTML={{ __html: html }} />;
-}
+/** Markdown through jig (components/markdown.tsx); re-exported so pages keep one import. */
+export { Markdown } from "./markdown.tsx";
 
 export function ErrorNote({ error }: { error: string | null }) {
   if (!error) return null;

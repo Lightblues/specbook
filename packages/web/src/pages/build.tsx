@@ -18,8 +18,8 @@ export function BuildPage() {
 
   useTitle(`Build ${shortId(id)}`, b?.idea_title);
   useTrail([
-    { label: "Ideas", to: "/" },
-    ...(b ? [{ label: b.idea_title ?? b.idea_slug ?? "Idea", to: `/ideas/${b.idea_slug}` }] : []),
+    { label: "Entries", to: "/" },
+    ...(b ? [{ label: b.idea_title ?? b.idea_slug ?? "Entry", to: `/e/${b.idea_slug}` }] : []),
     { label: shortId(id), mono: true, title: id },
   ]);
   usePageActions(b?.preview_url ? [{ label: "Open demo", onSelect: () => window.open(b.preview_url!, "_blank", "noopener") }] : [], [b?.preview_url]);
@@ -43,7 +43,7 @@ export function BuildPage() {
         </div>
         <p className="muted">
           {TRIGGER[b.trigger ?? "manual"] ?? "Build"} of{" "}
-          <Link className="text-indigo-600 underline dark:text-indigo-400" to={`/ideas/${b.idea_slug}`}>
+          <Link className="text-indigo-600 underline dark:text-indigo-400" to={`/e/${b.idea_slug}`}>
             {b.idea_title}
           </Link>{" "}
           · <span title={absTime(b.created_at)}>{timeAgo(b.created_at)}</span>

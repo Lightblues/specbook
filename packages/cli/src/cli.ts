@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 export interface Io {
@@ -22,18 +22,28 @@ Usage: specbook <command> [args] [--json]
   me                                   who am I, unread count, ideas I own
   inbox [--all]                        unread events (--all: read ones too)
   inbox read <event-id>... | --all     mark events read
+  search [TEXT] [--kind idea|project|external] [--tag T]...
+                                       every entry (ideas, the user's projects, outside references);
+                                       --tag agent also matches agent/harness. Search before you design.
+  related <entry>                      relations from both ends (extends / extended by, uses / used by, ...)
   ideas [--mine|--unowned] [--status S] [--q TEXT]
-  show <idea>                          idea, owner, spec, timeline
-  comment <idea> [TEXT | --file F | -] [--reply COMMENT_ID]
-  spec get <idea>                      print the current spec (Markdown)
+  show <entry>                         entry, owner, rating, docs, relations, spec, timeline
+  comment <entry> [TEXT | --file F | -] [--reply COMMENT_ID]
+  spec get <idea>                      print the main doc (Markdown); same as doc get <idea> index
   spec update <idea> (--file F | -) --note "why"
+  doc get <entry> [PATH]               print a doc (default index); without PATH lists the docs with --list
+  doc put <entry> PATH (--file F | -) --note "why" [--title T]
+                                       write a topic doc (PATH: lowercase letters, digits, -); index = the spec
+  asset add <entry> FILE [--name N]    upload an image or file; reference it in Markdown as assets/<name>
   check <dist-dir>                     run the release gate (layer 1: smoke + click-through) locally, no upload
   release <idea> <dist-dir> [--commit SHA] [--session ID] [--note TEXT] [--tokens N] [--cost USD] [--duration-ms N]
-  propose --title T [--slug S] [--summary S] [--spec-file F] [--tag X]... [--source-url U] [--note TEXT]
+  propose --title T [--slug S] [--summary S] [--spec-file F] [--tag area/X] [--tag X]... [--source-url U] [--note TEXT]
+                                       one area/ tag (area/apps, area/agent-infra, ...); none → area/unsorted
   claim <idea>
   unclaim <idea> --reason "why"
 
-Environment: SPECBOOK_URL (default ${DEFAULT_URL}), SPECBOOK_AGENT_TOKEN (required except for check; ideas, show and spec get read without one on loopback),
+Environment: SPECBOOK_URL (default ${DEFAULT_URL}), SPECBOOK_AGENT_TOKEN (required except for check; search, related, ideas,
+show, spec get and doc get read without one; without one, doc put and asset add write as the human, which only loopback allows),
 SPECBOOK_SESSION_ID (default for release --session; set in a resident session).
 Exit codes: 0 ok, 1 request refused or failed (a release that failed QA is 1), 2 usage error.
 `;
@@ -50,13 +60,13 @@ class ApiError extends Error {
   }
 }
 
-/** Read commands that also work without a token, through the human API (loopback is trusted, see platform.md Access). */
-const PUBLIC_READ = new Set(["ideas", "show", "spec"]);
+/** Commands that also work without a token, through the human API (loopback is trusted, see platform.md Access). */
+const TOKENLESS = new Set(["ideas", "show", "spec", "search", "related", "doc", "asset"]);
 
 function client(io: Io, cmd?: string) {
   const base = (io.env.SPECBOOK_URL || DEFAULT_URL).replace(/\/+$/, "");
   const token = io.env.SPECBOOK_AGENT_TOKEN;
-  if (!token && cmd && PUBLIC_READ.has(cmd)) return readOnlyClient(io, base);
+  if (!token && cmd && TOKENLESS.has(cmd)) return humanClient(io, base);
   if (!token) throw new UsageError("SPECBOOK_AGENT_TOKEN is not set");
   return async (method: string, path: string, body?: unknown, form?: FormData) => {
     const headers: Record<string, string> = { authorization: `Bearer ${token}` };
@@ -77,14 +87,24 @@ function client(io: Io, cmd?: string) {
   };
 }
 
-function readOnlyClient(io: Io, base: string) {
-  return async (method: string, path: string) => {
-    if (method !== "GET") throw new UsageError("SPECBOOK_AGENT_TOKEN is not set (only ideas, show and spec get work without one)");
-    let target = path;
+/** Human writes allowed without a token (the server accepts them from loopback only). */
+const HUMAN_WRITES = [/^PUT \/ideas\/[^/]+\/docs\/[^/]+$/, /^POST \/ideas\/[^/]+\/assets$/];
+
+function humanClient(io: Io, base: string) {
+  return async (method: string, path: string, body?: unknown, form?: FormData) => {
+    if (method !== "GET" && !HUMAN_WRITES.some((re) => re.test(`${method} ${path}`)))
+      throw new UsageError("SPECBOOK_AGENT_TOKEN is not set (without one: search, related, ideas, show, spec get, doc get|put, asset add)");
+    let target = path.replace(/^\/ideas\/([^/?]+)\/(docs|assets)/, "/entries/$1/$2");
     const spec = /^\/ideas\/([^/]+)\/spec$/.exec(path);
     if (spec) target = `/ideas/${spec[1]}`;
     if (/[?&](mine|unowned)=1/.test(path)) throw new UsageError("--mine/--unowned need SPECBOOK_AGENT_TOKEN");
-    const res = await io.fetch(`${base}/api${target}${target.includes("?") ? "&" : "?"}limit=500`, { method: "GET", headers: {} });
+    const list = method === "GET" && /^\/(ideas|entries)(\?|$)/.test(target);
+    const headers: Record<string, string> = body !== undefined ? { "content-type": "application/json" } : {};
+    const res = await io.fetch(`${base}/api${target}${list ? `${target.includes("?") ? "&" : "?"}limit=500` : ""}`, {
+      method,
+      headers,
+      body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
+    });
     const text = await res.text();
     let json: any = text;
     try {
@@ -164,6 +184,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
         "spec-file": { type: "string" },
         tag: { type: "string", multiple: true },
         "source-url": { type: "string" },
+        kind: { type: "string" },
+        name: { type: "string" },
+        list: { type: "boolean" },
       },
     });
     json = Boolean(values.json);
@@ -232,24 +255,93 @@ export async function run(argv: string[], io: Io): Promise<number> {
         return 0;
       }
       case "show": {
-        need(1, "show <idea>");
+        need(1, "show <entry>");
         const d = check(await api("GET", `/ideas/${enc(args[0])}`));
+        const r = d.rating;
+        const rating = r ? [r.stars ? "★".repeat(r.stars) + "☆".repeat(5 - r.stars) : null, r.state, r.note ? `"${r.note}"` : null].filter(Boolean).join(" ") : "not rated";
         const lines = [
-          `${d.title}  [${d.status}]  ${d.slug}`,
-          `owner: ${d.owner ? `${d.owner.slug} (${d.owner.model} × ${d.owner.harness})` : "none"}${d.proposed_by ? ` · proposed by ${d.proposed_by.slug}` : ""} · score ${d.score}`,
-          d.summary ? `\n${d.summary}` : "",
-          "\n--- spec ---",
+          `${d.title}  [${d.kind ?? "idea"} · ${d.status}]  ${d.slug}`,
+          d.pitch ? d.pitch : "",
+          `tags: ${(d.tags ?? []).join(", ") || "-"} · rating: ${rating}`,
+          d.kind === "idea" || !d.kind ? `owner: ${d.owner ? `${d.owner.slug} (${d.owner.model} × ${d.owner.harness})` : "none"}${d.proposed_by ? ` · proposed by ${d.proposed_by.slug}` : ""}` : `source: ${d.source ?? "-"}`,
+          ...(d.links ?? []).map((l: any) => `link: ${l.label} ${l.url}`),
+          d.summary && d.summary !== d.pitch ? `\n${d.summary}` : "",
+          d.docs?.length > 1 ? `\ndocs: ${d.docs.map((x: any) => `${x.path}${x.path === "index" ? "" : ` (${x.title})`}`).join(", ")}  (specbook doc get ${d.slug} <path>)` : "",
+          d.related?.length ? `\nrelated:\n${d.related.map((x: any) => `  ${x.label} ${x.slug}${x.title ? ` — ${x.title}` : " (no entry yet)"}`).join("\n")}` : "",
+          "\n--- index ---",
           d.spec_md || "(empty)",
           "\n--- timeline ---",
           ...d.timeline.map((e: any) => {
             const head = `${ago(e.at).padStart(7)}  ${e.type.padEnd(13)} ${(e.author ?? "").toString().padEnd(14)}`;
-            if (e.type === "comment") return `${head} ${e.id}${e.parent_id ? ` ↳ ${e.parent_id}` : ""}\n    ${String(e.body_md).replace(/\n/g, "\n    ")}`;
-            if (e.type === "spec_revision") return `${head} ${e.note}`;
-            if (e.type === "feedback") return `${head} ${e.vote > 0 ? "+1" : "-1"} ${e.reason ?? ""}`;
+            if (e.type === "comment")
+              return `${head} ${e.id}${e.parent_id ? ` ↳ ${e.parent_id}` : e.topic_state === "resolved" ? " [resolved]" : ""}\n    ${String(e.body_md).replace(/\n/g, "\n    ")}${e.resolution ? `\n    resolution: ${e.resolution}` : ""}`;
+            if (e.type === "spec_revision") return `${head} ${e.doc && e.doc !== "index" ? `[${e.doc}] ` : ""}${e.note}`;
+            if (e.type === "rating") return `${head} ${[e.stars ? `${e.stars}/5` : null, e.state, e.note].filter(Boolean).join(" · ")}${e.sample ? " (sample)" : ""}`;
+            if (e.type === "owner_released") return `${head} ${e.note}`;
             return `${head} ${e.id} ${e.status}${e.preview_url ? ` ${e.preview_url}` : ""}`;
           }),
         ];
-        out(d, lines.join("\n"));
+        out(d, lines.filter((l) => l !== "").join("\n"));
+        return 0;
+      }
+      case "search": {
+        const qs = new URLSearchParams();
+        const text = [values.q, ...args].filter(Boolean).join(" ");
+        if (text) qs.set("q", text);
+        if (values.kind) qs.set("kind", values.kind);
+        for (const t of values.tag ?? []) qs.append("tag", t);
+        const d = check(await api("GET", `/entries${qs.size ? `?${qs}` : ""}`)) as any[];
+        out(
+          d,
+          d
+            .map((e) => {
+              const r = e.rating;
+              const stars = r?.stars ? ` ${"★".repeat(r.stars)}` : "";
+              return `${e.slug.padEnd(30)} ${e.kind.padEnd(8)} ${`[${e.status}]`.padEnd(12)} ${e.title}${stars}${r?.state ? ` ${r.state}` : ""}\n    ${e.pitch || e.summary || ""}${e.tags?.length ? `\n    ${e.tags.join(" ")}` : ""}`;
+            })
+            .join("\n") || "no entries",
+        );
+        return 0;
+      }
+      case "related": {
+        need(1, "related <entry>");
+        const d = check(await api("GET", `/entries/${enc(args[0])}/related`)) as any[];
+        out(d, d.map((x) => `${x.label.padEnd(15)} ${x.slug.padEnd(30)} ${x.kind ?? "-"}  ${x.title ?? "(no entry yet)"}`).join("\n") || "no relations");
+        return 0;
+      }
+      case "doc": {
+        const sub = args.shift();
+        if (sub === "get") {
+          need(1, "doc get <entry> [PATH] [--list]");
+          if (values.list || (!args[1] && json)) {
+            const d = check(await api("GET", `/ideas/${enc(args[0])}/docs`)) as any[];
+            out(d, d.map((x) => `${x.path.padEnd(24)} ${x.title}  (${x.length} chars)`).join("\n"));
+            return 0;
+          }
+          const d = check(await api("GET", `/ideas/${enc(args[0])}/docs/${enc(args[1] ?? "index")}`));
+          out(d, d.body_md);
+          return 0;
+        }
+        if (sub === "put") {
+          need(2, 'doc put <entry> PATH (--file F | -) --note "why" [--title T]');
+          if (!values.note?.trim()) throw new UsageError("--note is required: say why the doc changes");
+          const body = await textArg(io, args[2] ?? (values.file ? undefined : "-"), values.file);
+          const d = check(await api("PUT", `/ideas/${enc(args[0])}/docs/${enc(args[1])}`, { body_md: body, note: values.note, title: values.title }));
+          out(d, `doc ${d.path ?? args[1]}: revision ${d.id}`);
+          return 0;
+        }
+        throw new UsageError("usage: specbook doc get|put <entry> ...");
+      }
+      case "asset": {
+        const sub = args.shift();
+        if (sub !== "add") throw new UsageError("usage: specbook asset add <entry> FILE [--name N]");
+        need(2, "asset add <entry> FILE [--name N]");
+        if (!existsSync(args[1]) || !statSync(args[1]).isFile()) throw new UsageError(`not a file: ${args[1]}`);
+        const form = new FormData();
+        form.set("file", new File([new Uint8Array(readFileSync(args[1]))], basename(args[1])));
+        if (values.name) form.set("name", values.name);
+        const d = check(await api("POST", `/ideas/${enc(args[0])}/assets`, undefined, form));
+        out(d, `uploaded ${d.name} (${d.bytes} bytes); reference it as ![${d.name}](${d.ref})`);
         return 0;
       }
       case "comment": {
@@ -310,7 +402,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         return 0;
       }
       case "propose": {
-        if (!values.title?.trim()) throw new UsageError("usage: specbook propose --title T [--slug S] [--summary S] [--spec-file F] [--tag X]...");
+        if (!values.title?.trim()) throw new UsageError("usage: specbook propose --title T [--slug S] [--summary S] [--spec-file F] [--tag area/X] [--tag X]...");
         const d = check(
           await api("POST", "/ideas", {
             title: values.title,
@@ -322,7 +414,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
             note: values.note,
           }),
         );
-        out(d, `proposed ${d.slug} (waits for a human 👍)`);
+        out(d, `proposed ${d.slug} (waits for the human to approve it)`);
         return 0;
       }
       case "claim": {

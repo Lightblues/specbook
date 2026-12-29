@@ -148,8 +148,9 @@ export async function syncResidents(db: Db, residents: ResidentSpec[]): Promise<
       } else agent = a;
     }
     for (const slug of r.owns) {
-      const { rows } = await db.query<{ id: string; title: string; owner_agent_id: string | null; status: string }>(
-        `SELECT id, title, owner_agent_id, status FROM ideas WHERE slug = $1`,
+      const { rows } = await db.query<{ id: string; title: string; owner_agent_id: string | null; status: string; kind: string }>(
+        `SELECT id, title, owner_agent_id, status, kind FROM ideas
+         WHERE slug = $1 OR $1 = ANY(former_slugs) ORDER BY (slug = $1) DESC LIMIT 1`,
         [slug],
       );
       const idea = rows[0];
@@ -160,6 +161,11 @@ export async function syncResidents(db: Db, residents: ResidentSpec[]): Promise<
       if (idea.owner_agent_id === agent.id) continue;
       if (idea.owner_agent_id) {
         report.skipped.push({ resident: r.slug, idea: slug, reason: "owned by another agent" });
+        continue;
+      }
+      // Projects and externals have no owner (specbook-010).
+      if (idea.kind !== "idea") {
+        report.skipped.push({ resident: r.slug, idea: slug, reason: `kind ${idea.kind}` });
         continue;
       }
       if (["proposed", "graduated", "archived"].includes(idea.status)) {

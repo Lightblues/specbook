@@ -154,7 +154,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
             <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {[...proposed, ...owned].map((i) => (
                 <li key={i.id} className="min-w-0">
-                  <Link to={`/ideas/${i.slug}`} className="flex min-w-0 items-center gap-2 py-2 hover:underline">
+                  <Link to={`/e/${i.slug}`} className="flex min-w-0 items-center gap-2 py-2 hover:underline">
                     <span className="min-w-0 flex-1 truncate text-sm">{i.title}</span>
                     <StatusBadge status={i.status} />
                     <span className="muted shrink-0 text-xs">{timeAgo(i.updated_at)}</span>
@@ -176,7 +176,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
                     <span className="capitalize">{r.kind}</span> · {timeAgo(r.started_at)}
                   </Link>
                   {r.idea_slug && (
-                    <Link to={`/ideas/${r.idea_slug}`} className="muted min-w-0 max-w-[14rem] truncate hover:underline">
+                    <Link to={`/e/${r.idea_slug}`} className="muted min-w-0 max-w-[14rem] truncate hover:underline">
                       {r.idea_title ?? r.idea_slug}
                     </Link>
                   )}

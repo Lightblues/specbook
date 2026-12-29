@@ -1,4 +1,46 @@
-export type IdeaStatus = "proposed" | "captured" | "debating" | "shortlisted" | "building" | "live" | "graduated" | "archived";
+export type IdeaStatus =
+  | "proposed"
+  | "captured"
+  | "debating"
+  | "shortlisted"
+  | "building"
+  | "live"
+  | "graduated"
+  | "archived"
+  | "active"
+  | "parked"
+  | "retired";
+
+export type Kind = "idea" | "project" | "external";
+export type RatingState = "want" | "tried" | "using" | "dropped";
+export const RATING_STATES: RatingState[] = ["want", "tried", "using", "dropped"];
+export const STATE_LABEL: Record<RatingState, string> = { want: "Want", tried: "Tried", using: "Using", dropped: "Dropped" };
+
+export interface EntryLink {
+  label: string;
+  url: string;
+  kind: "try" | "install" | "repo" | "docs" | "board";
+  private?: boolean;
+}
+
+export interface Rating {
+  id?: string;
+  at: string;
+  stars: number | null;
+  state: RatingState | null;
+  note: string;
+  sample: boolean;
+}
+
+/** baton's view of a project (`ideas.synced`), refreshed by the sync. */
+export interface Synced {
+  status?: string | null;
+  layer?: string | null;
+  area?: string | null;
+  summary?: string | null;
+  forge?: Record<string, number> | null;
+  [k: string]: unknown;
+}
 
 export interface Idea {
   id: string;
@@ -17,6 +59,54 @@ export interface Idea {
   proposed_by_agent_id?: string | null;
   comment_count?: number;
   build_count?: number;
+  kind: Kind;
+  pitch: string;
+  links: EntryLink[];
+  source: string | null;
+  synced: Synced | null;
+  added: string;
+  meta: Record<string, unknown> | null;
+  former_slugs?: string[];
+}
+
+/** One row of `GET /api/entries`. */
+export interface EntryRow extends Idea {
+  rating: Rating | null;
+  related: number;
+  owner_slug: string | null;
+  live_preview_url: string | null;
+  rel: { label: string; slug: string; title: string | null }[];
+}
+
+export interface RelatedEntry {
+  relation: string;
+  label: string;
+  direction: "out" | "in";
+  slug: string;
+  title: string | null;
+  kind: Kind | null;
+  pitch: string | null;
+  origin: string;
+  note: string;
+}
+
+export interface DocSummary {
+  path: string;
+  title: string;
+  length: number;
+  updated_at: string;
+}
+
+export interface EntryDoc extends DocSummary {
+  body_md: string;
+}
+
+export interface Asset {
+  id: string;
+  name: string;
+  content_type: string;
+  bytes: number;
+  created_at: string;
 }
 
 export interface Comment {
@@ -30,6 +120,9 @@ export interface Comment {
   body_md: string;
   round: number;
   created_at: string;
+  topic_state?: "open" | "resolved" | null;
+  resolution?: string | null;
+  resolved_at?: string | null;
 }
 
 export interface Build {
@@ -148,7 +241,6 @@ export interface Run {
 
 export interface IdeaDetail extends Idea {
   comments: Comment[];
-  feedback: { up: number; down: number; recent: { id: string; vote: number; reason: string; created_at: string }[] };
   builds: Build[];
   runs: Run[];
   round: { current: number; last_human_round: number; agent_rounds_since_human: number };
@@ -156,6 +248,11 @@ export interface IdeaDetail extends Idea {
   proposed_by: { id: string; slug: string } | null;
   spec_revisions: SpecRevision[];
   timeline: TimelineEntry[];
+  docs: DocSummary[];
+  related: RelatedEntry[];
+  ratings: Rating[];
+  rating: Rating | null;
+  assets: Asset[];
 }
 
 export interface OwnerRef {
@@ -189,11 +286,13 @@ interface BuildEntry {
 
 /** One entry of the idea's merged timeline (`GET /api/ideas/:id`), oldest first. */
 export type TimelineEntry =
-  | { type: "comment"; at: string; id: string; author: string; parent_id: string | null; body_md: string }
-  | { type: "spec_revision"; at: string; id: string; author: string | null; note: string }
+  | { type: "comment"; at: string; id: string; author: string; parent_id: string | null; body_md: string; topic_state?: string | null; resolution?: string | null }
+  | { type: "spec_revision"; at: string; id: string; author: string | null; note: string; doc?: string }
   | ({ type: "release" } & BuildEntry)
   | ({ type: "build" } & BuildEntry)
-  | { type: "feedback"; at: string; id: string; author: "human"; vote: number; reason: string };
+  | { type: "feedback"; at: string; id: string; author: "human"; vote: number; reason: string }
+  | { type: "rating"; at: string; id: string; author: "human"; stars: number | null; state: RatingState | null; note: string }
+  | { type: "owner_released"; at: string; id: string; author: string; note: string };
 
 export interface Agent {
   id: string;
@@ -214,6 +313,11 @@ export interface Agent {
 
 export interface Meta {
   statuses: IdeaStatus[];
+  kinds?: Kind[];
+  relations?: string[];
+  rating_states?: RatingState[];
+  baton_sync?: boolean;
+  assets?: string | null;
   source_kinds: string[];
   roles: string[];
   harnesses: string[];

@@ -4,6 +4,9 @@ import { SEED_AGENTS } from "./seed.ts";
 
 export type Db = pg.Pool;
 
+// `date` columns (entries.added) stay "YYYY-MM-DD" strings: a JS Date at local midnight shifts across time zones.
+pg.types.setTypeParser(1082, (v: string) => v);
+
 /** Opens a pool. Throws without a URL: never fall back to a default (production) database. */
 export function openDb(url: string | undefined): Db {
   if (!url) throw new Error("database URL is required (SPECBOOK_DATABASE_URL or SPECBOOK_TEST_DATABASE_URL)");

@@ -1,6 +1,6 @@
-# Content model (target)
+# Content model
 
-Agreed with the user on 2026-12-29 (decisions S008–S011). Built by `specbook-010`. The worked example is the
+Agreed with the user on 2026-12-29 (decisions S008–S011). **Built** by `specbook-010` (as built: [`platform.md`](platform.md), Content model). Deviations: the table keeps its name `ideas` (everything references it; `/api/ideas/*` stays as an alias of `/api/entries/*`); the main doc stays in `ideas.spec_md`, topic docs are `entry_docs`; an entry without an area gets `area/unsorted`; rating state labels in the UI are English (Want, Tried, Using, Dropped). The worked example is the
 prototype: [`prototype/`](prototype/README.md) (15 entries, `preview.html`), which is also the seed data and the
 acceptance sample. Current as-built tables: [`platform.md`](platform.md).
 

@@ -11,7 +11,7 @@ import {
   findIdea,
   ideaDetail,
   nextDebateRound,
-  recentFeedback,
+  recentRatings,
   roundState,
   startRun,
   updateAgent,
@@ -97,8 +97,8 @@ export async function scoutCapture(deps: AgoraDeps, input: { query: string; num?
   let scout = await agentByRole(db, "scout");
   const runIds: string[] = [];
 
-  // REFLECT: fold recent human feedback into the Scout's persistent taste.
-  const feedback = await recentFeedback(db, 30);
+  // REFLECT: fold the user's recent ratings into the Scout's persistent taste.
+  const feedback = await recentRatings(db, 30);
   let reflected = false;
   if (feedback.length) {
     const r = await step(db, scout, "reflect", null, async () => {
@@ -106,12 +106,12 @@ export async function scoutCapture(deps: AgoraDeps, input: { query: string; num?
         model: scout.model,
         system: scout.system_prompt,
         user: [
-          "REFLECT. Update your taste memory from recent human feedback on ideas.",
+          "REFLECT. Update your taste memory from the human's recent ratings of entries.",
           "Current memory (markdown):",
           scout.memory_md || "(empty)",
           "",
-          "Recent feedback (+1 liked, -1 disliked):",
-          ...feedback.map((f) => `- ${f.vote > 0 ? "+1" : "-1"} ${f.title}${f.reason ? ` — ${f.reason}` : ""}`),
+          "Recent ratings (stars 1-5; state want/tried/using/dropped):",
+          ...feedback.map((f) => `- ${[f.stars ? `${f.stars}/5` : null, f.state].filter(Boolean).join(" ")} ${f.title}${f.note ? ` — ${f.note}` : ""}`),
           "",
           "Reply with the full new memory as concise markdown bullets (at most 20), nothing else.",
         ].join("\n"),
@@ -228,7 +228,7 @@ export async function debate(deps: AgoraDeps, idOrSlug: string, opts: { max_roun
           "Spec:",
           detail.spec_md || "(no spec yet)",
           "",
-          `Human feedback: +${detail.feedback.up} / -${detail.feedback.down}`,
+          `Human rating: ${detail.rating ? [detail.rating.stars ? `${detail.rating.stars}/5` : null, detail.rating.state, detail.rating.note || null].filter(Boolean).join(" · ") : "none yet"}`,
           "",
           "Thread so far:",
           threadText(detail),

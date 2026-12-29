@@ -56,7 +56,7 @@ export function RunsPage() {
                     </Link>
                   </td>
                   <td className={td}>
-                    <Link className="hover:underline" to={`/ideas/${b.idea_slug}`}>
+                    <Link className="hover:underline" to={`/e/${b.idea_slug}`}>
                       {b.idea_title}
                     </Link>
                   </td>
@@ -132,7 +132,7 @@ export function RunsPage() {
                   <td className={td}>{r.agent_slug ?? "—"}</td>
                   <td className={td}>
                     {r.idea_slug ? (
-                      <Link className="hover:underline" to={`/ideas/${r.idea_slug}`}>
+                      <Link className="hover:underline" to={`/e/${r.idea_slug}`}>
                         {r.idea_title}
                       </Link>
                     ) : (

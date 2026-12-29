@@ -23,7 +23,7 @@ export function testDatabaseUrl(): string | undefined {
 
 export async function freshDb(url: string): Promise<Db> {
   const db = openDb(url);
-  await db.query("DROP TABLE IF EXISTS agent_actions, inbox_events, spec_revisions, agent_tokens, runs, feedback, builds, comments, agents, ideas CASCADE");
+  await db.query("DROP TABLE IF EXISTS entry_assets, ratings, entry_relations, entry_docs, agent_actions, inbox_events, spec_revisions, agent_tokens, runs, feedback, builds, comments, agents, ideas CASCADE");
   await migrate(db);
   return db;
 }
