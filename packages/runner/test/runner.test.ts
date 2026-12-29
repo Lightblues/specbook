@@ -117,6 +117,16 @@ describe("adapters", () => {
     codexAdapter.parseLine('{"type":"turn.failed","error":{"message":"boom"}}', u);
     assert.equal(u.isError, true);
   });
+
+  test("codex: retried stream disconnects are not failures", () => {
+    const u = emptyUsage();
+    codexAdapter.parseLine('{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion)"}', u);
+    assert.equal(u.isError, false);
+    codexAdapter.parseLine('{"type":"error","message":"stream disconnected: gave up"}', u);
+    assert.equal(u.isError, true);
+    codexAdapter.parseLine('{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}', u);
+    assert.equal(u.isError, false);
+  });
 });
 
 describe("process group", () => {

@@ -374,6 +374,9 @@ export class ResidentRuntime {
        WHERE id = $1`,
       [runId, c.status, result.exitCode, logPath, summary, sessionId, usage.tokens, usage.costUsd, Date.now() - started, JSON.stringify({ failure: c.failure, turns: usage.turns })],
     );
+    // Codex picks its own thread id; releases made in the session recorded SPECBOOK_SESSION_ID, so point them at the real one.
+    if (sessionId && sessionId !== meta.session_id)
+      await db.query(`UPDATE builds SET etho_session_id = $2 WHERE etho_session_id = $1`, [meta.session_id, sessionId]);
     this.log(`residents: ${agent.slug} session ${runId} ${c.status}${c.failure ? ` (${c.failure})` : ""} in ${Math.round((Date.now() - started) / 1000)}s`);
 
     if (this.o.etho) {

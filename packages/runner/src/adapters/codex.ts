@@ -23,8 +23,11 @@ export const codexAdapter: HarnessAdapter = {
       const usage = j.usage ?? {};
       const add = (Number(usage.input_tokens) || 0) + (Number(usage.output_tokens) || 0);
       u.tokens = (u.tokens ?? 0) + add;
+      // A completed turn supersedes transient stream errors ("Reconnecting... n/5") logged before it.
+      u.isError = false;
     }
-    if (j.type === "turn.failed" || j.type === "error") {
+    // `error` events also report retried stream disconnects ("Reconnecting... 1/5"); those are not failures.
+    if (j.type === "turn.failed" || (j.type === "error" && !/^Reconnecting\b/.test(String(j.message ?? "")))) {
       u.isError = true;
       u.resultText = String(j.error?.message ?? j.message ?? "codex error").slice(0, 2000);
     }
