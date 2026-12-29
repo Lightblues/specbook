@@ -157,6 +157,7 @@ export function agentApi(o: { db: Db; releases: ReleaseService | null }) {
     if (src && !/^https?:\/\//i.test(src)) throw new HttpError(400, "source_url must be an http(s) URL");
     const idea = await proposeIdea(db, c.get("agent"), {
       title: str(b, "title", { required: true, max: 200 })!.trim(),
+      slug: str(b, "slug", { max: 60 }),
       summary: str(b, "summary", { max: 2000 }),
       spec_md: str(b, "spec_md", { max: 100_000 }),
       tags: (tags as string[] | undefined)?.map((t) => t.trim()).filter(Boolean).slice(0, 20),

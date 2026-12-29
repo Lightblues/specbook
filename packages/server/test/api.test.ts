@@ -113,6 +113,16 @@ describe("against specbook_test", { skip: url ? false : "no SPECBOOK_TEST_DATABA
     assert.deepEqual(d.json.comments, []);
     assert.deepEqual(d.json.builds, []);
     assert.equal((await call("GET", "/api/ideas/does-not-exist")).status, 404);
+
+    // explicit slug on create, and a rename while nothing points at the idea
+    assert.equal((await call("POST", "/api/ideas", { title: "某个中文点子", slug: "my-toy" })).json.slug, "my-toy");
+    assert.equal((await call("POST", "/api/ideas", { title: "y", slug: "my-toy" })).status, 409);
+    assert.equal((await call("POST", "/api/ideas", { title: "y", slug: "Bad Slug" })).status, 400);
+    assert.equal((await call("PATCH", "/api/ideas/my-toy", { slug: "pixel-garden" })).status, 409);
+    const r = await call("PATCH", "/api/ideas/my-toy", { slug: "toy-renamed" });
+    assert.equal(r.json.slug, "toy-renamed");
+    await db.query(`INSERT INTO builds (idea_id, model, harness, profile) VALUES ($1, 'm', 'claude', 'vanilla')`, [r.json.id]);
+    assert.equal((await call("PATCH", "/api/ideas/toy-renamed", { slug: "again" })).status, 409);
   });
 
   test("comments track rounds: human opens a new round, agents stay in it", async () => {
@@ -277,4 +287,12 @@ describe("against specbook_test", { skip: url ? false : "no SPECBOOK_TEST_DATABA
     assert.equal(runs[0].status, "failed");
     assert.match(runs[0].summary, /provider/);
   });
+});
+
+test("slugify gives CJK titles a readable slug", () => {
+  assert.equal(slugify("只为两个人做的手机 App：主屏是一格格共享小模块（vibeU）"), "vibeu");
+  assert.equal(slugify("不会写代码的人，用一句话加一个新模块（vibeU build room）"), "vibeu-build-room");
+  assert.equal(slugify("从一张照片到一个可打印的彩色 Q 版公仔"), "idea");
+  assert.equal(slugify("当生成越来越便宜，验证才是护城河"), "idea");
+  assert.equal(slugify("Hello (World)"), "hello-world");
 });

@@ -222,6 +222,7 @@ export function createApp(opts: AppOptions) {
     const b = await body(c);
     const idea = await createIdea(db, {
       title: str(b, "title", { required: true, max: 200 })!.trim(),
+      slug: str(b, "slug", { max: 60 }),
       summary: str(b, "summary", { max: 2000 }),
       source_url: url(b, "source_url"),
       source_kind: oneOf(b, "source_kind", SOURCE_KINDS),
@@ -248,6 +249,7 @@ export function createApp(opts: AppOptions) {
     const before = specMd === undefined ? null : await findIdea(db, c.req.param("idOrSlug"));
     const idea = await updateIdea(db, c.req.param("idOrSlug"), {
       title: title?.trim(),
+      slug: str(b, "slug", { max: 60 }),
       summary: str(b, "summary", { max: 2000 }),
       source_url: url(b, "source_url"),
       source_kind: oneOf(b, "source_kind", SOURCE_KINDS),

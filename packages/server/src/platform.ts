@@ -338,10 +338,11 @@ export async function listSpecRevisions(db: Db, ideaId: string, withBody = false
 export async function proposeIdea(
   db: Db,
   p: AgentPrincipal,
-  input: { title: string; summary?: string; spec_md?: string; tags?: string[]; source_url?: string | null; note?: string },
+  input: { title: string; slug?: string; summary?: string; spec_md?: string; tags?: string[]; source_url?: string | null; note?: string },
 ) {
   const idea = await createIdea(db, {
     title: input.title,
+    slug: input.slug,
     summary: input.summary,
     spec_md: input.spec_md,
     tags: input.tags,

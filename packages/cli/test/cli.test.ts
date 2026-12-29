@@ -106,5 +106,18 @@ describe("specbook CLI end to end", { skip: url ? false : "no SPECBOOK_TEST_DATA
     assert.match(claim.err, /404 idea not found/);
     io.env = { ...io.env, SPECBOOK_AGENT_TOKEN: "sbk_revoked" };
     assert.match((await cli("me")).err, /401/);
+
+    // without a token, read commands go through the human API
+    io.env = { SPECBOOK_URL: "http://specbook.test" };
+    const list = await cli("ideas", "--json");
+    assert.equal(list.code, 0, list.err);
+    assert.ok(JSON.parse(list.out).some((i: any) => i.slug === "cli-idea"));
+    const shown = await cli("show", "cli-idea");
+    assert.equal(shown.code, 0, shown.err);
+    assert.match(shown.out, /owner: res-cli/);
+    const spec = await cli("spec", "get", "cli-idea");
+    assert.equal(spec.code, 0, spec.err);
+    assert.equal((await cli("comment", "cli-idea", "hi")).code, 2);
+    assert.equal((await cli("ideas", "--mine")).code, 2);
   });
 });

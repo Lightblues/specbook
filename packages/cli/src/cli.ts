@@ -29,11 +29,11 @@ Usage: specbook <command> [args] [--json]
   spec update <idea> (--file F | -) --note "why"
   check <dist-dir>                     run the release gate (layer 1: smoke + click-through) locally, no upload
   release <idea> <dist-dir> [--commit SHA] [--session ID] [--note TEXT] [--tokens N] [--cost USD] [--duration-ms N]
-  propose --title T [--summary S] [--spec-file F] [--tag X]... [--source-url U] [--note TEXT]
+  propose --title T [--slug S] [--summary S] [--spec-file F] [--tag X]... [--source-url U] [--note TEXT]
   claim <idea>
   unclaim <idea> --reason "why"
 
-Environment: SPECBOOK_URL (default ${DEFAULT_URL}), SPECBOOK_AGENT_TOKEN (required except for check),
+Environment: SPECBOOK_URL (default ${DEFAULT_URL}), SPECBOOK_AGENT_TOKEN (required except for check; ideas, show and spec get read without one on loopback),
 SPECBOOK_SESSION_ID (default for release --session; set in a resident session).
 Exit codes: 0 ok, 1 request refused or failed (a release that failed QA is 1), 2 usage error.
 `;
@@ -50,9 +50,13 @@ class ApiError extends Error {
   }
 }
 
-function client(io: Io) {
+/** Read commands that also work without a token, through the human API (loopback is trusted, see platform.md Access). */
+const PUBLIC_READ = new Set(["ideas", "show", "spec"]);
+
+function client(io: Io, cmd?: string) {
   const base = (io.env.SPECBOOK_URL || DEFAULT_URL).replace(/\/+$/, "");
   const token = io.env.SPECBOOK_AGENT_TOKEN;
+  if (!token && cmd && PUBLIC_READ.has(cmd)) return readOnlyClient(io, base);
   if (!token) throw new UsageError("SPECBOOK_AGENT_TOKEN is not set");
   return async (method: string, path: string, body?: unknown, form?: FormData) => {
     const headers: Record<string, string> = { authorization: `Bearer ${token}` };
@@ -70,6 +74,26 @@ function client(io: Io) {
       // keep text
     }
     return { status: res.status, ok: res.ok, json: json as any };
+  };
+}
+
+function readOnlyClient(io: Io, base: string) {
+  return async (method: string, path: string) => {
+    if (method !== "GET") throw new UsageError("SPECBOOK_AGENT_TOKEN is not set (only ideas, show and spec get work without one)");
+    let target = path;
+    const spec = /^\/ideas\/([^/]+)\/spec$/.exec(path);
+    if (spec) target = `/ideas/${spec[1]}`;
+    if (/[?&](mine|unowned)=1/.test(path)) throw new UsageError("--mine/--unowned need SPECBOOK_AGENT_TOKEN");
+    const res = await io.fetch(`${base}/api${target}${target.includes("?") ? "&" : "?"}limit=500`, { method: "GET", headers: {} });
+    const text = await res.text();
+    let json: any = text;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // keep text
+    }
+    if (res.ok && spec) json = { idea: json.slug, owner_agent_id: json.owner_agent_id, spec_md: json.spec_md, revisions: json.spec_revisions ?? [] };
+    return { status: res.status, ok: res.ok, json };
   };
 }
 
@@ -135,6 +159,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         cost: { type: "string" },
         "duration-ms": { type: "string" },
         title: { type: "string" },
+        slug: { type: "string" },
         summary: { type: "string" },
         "spec-file": { type: "string" },
         tag: { type: "string", multiple: true },
@@ -164,7 +189,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       );
       return r.pass ? 0 : 1;
     }
-    const api = client(io);
+    const api = client(io, cmd);
     const need = (n: number, what: string) => {
       if (args.length < n) throw new UsageError(`usage: specbook ${what}`);
     };
@@ -285,10 +310,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
         return 0;
       }
       case "propose": {
-        if (!values.title?.trim()) throw new UsageError("usage: specbook propose --title T [--summary S] [--spec-file F] [--tag X]...");
+        if (!values.title?.trim()) throw new UsageError("usage: specbook propose --title T [--slug S] [--summary S] [--spec-file F] [--tag X]...");
         const d = check(
           await api("POST", "/ideas", {
             title: values.title,
+            slug: values.slug,
             summary: values.summary,
             spec_md: values["spec-file"] ? readFileSync(values["spec-file"], "utf8") : undefined,
             tags: values.tag,

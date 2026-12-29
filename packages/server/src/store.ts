@@ -1,6 +1,6 @@
 // Data access for the six tables. Route handlers validate input; this module owns the SQL.
 import type { Db } from "./db/index.ts";
-import { HttpError, slugify, UUID_RE } from "./util.ts";
+import { HttpError, SLUG_RE, slugify, UUID_RE } from "./util.ts";
 
 export const IDEA_STATUSES = ["proposed", "captured", "debating", "shortlisted", "building", "live", "graduated", "archived"] as const;
 export const SOURCE_KINDS = ["human", "github", "ph", "yc", "reddit", "intake", "web"] as const;
@@ -102,6 +102,8 @@ async function uniqueSlug(db: Db, title: string): Promise<string> {
 
 export interface NewIdea {
   title: string;
+  /** Explicit slug (SLUG_RE); 409 when taken. Default: from the title. */
+  slug?: string;
   summary?: string;
   source_url?: string | null;
   source_kind?: string;
@@ -115,7 +117,13 @@ export async function createIdea(db: Db, input: NewIdea): Promise<Idea> {
     const dup = await db.query<{ slug: string }>(`SELECT slug FROM ideas WHERE source_url = $1`, [input.source_url]);
     if (dup.rows[0]) throw new HttpError(409, `an idea with this source_url already exists: ${dup.rows[0].slug}`);
   }
-  const slug = await uniqueSlug(db, input.title);
+  let slug: string;
+  if (input.slug) {
+    if (!SLUG_RE.test(input.slug)) throw new HttpError(400, "slug must be lowercase letters, digits and '-', 2-60 chars");
+    const taken = await db.query(`SELECT 1 FROM ideas WHERE slug = $1`, [input.slug]);
+    if (taken.rows[0]) throw new HttpError(409, `slug already taken: ${input.slug}`);
+    slug = input.slug;
+  } else slug = await uniqueSlug(db, input.title);
   const { rows } = await db.query<Idea>(
     `INSERT INTO ideas (slug, title, summary, source_url, source_kind, spec_md, status, tags)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
@@ -137,6 +145,16 @@ export async function updateIdea(db: Db, idOrSlug: string, patch: Partial<NewIde
   const idea = await findIdea(db, idOrSlug);
   const sets: string[] = [];
   const args: unknown[] = [];
+  if (patch.slug !== undefined && patch.slug !== idea.slug) {
+    // Demo paths, run dirs and resident workspaces are keyed by slug: rename only an idea nothing points at yet.
+    if (!SLUG_RE.test(patch.slug)) throw new HttpError(400, "slug must be lowercase letters, digits and '-', 2-60 chars");
+    const refs = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM builds WHERE idea_id = $1`, [idea.id]);
+    if (idea.owner_agent_id || refs.rows[0].n > 0) throw new HttpError(409, "slug can only change while the idea has no owner and no builds");
+    const taken = await db.query(`SELECT 1 FROM ideas WHERE slug = $1`, [patch.slug]);
+    if (taken.rows[0]) throw new HttpError(409, `slug already taken: ${patch.slug}`);
+    args.push(patch.slug);
+    sets.push(`slug = $${args.length}`);
+  }
   for (const key of ["title", "summary", "source_url", "source_kind", "spec_md", "status", "tags"] as const) {
     if (patch[key] === undefined) continue;
     args.push(key === "source_url" ? patch[key] || null : patch[key]);
