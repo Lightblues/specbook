@@ -13,6 +13,8 @@ export interface Idea {
   tags: string[];
   created_at: string;
   updated_at: string;
+  owner_agent_id?: string | null;
+  proposed_by_agent_id?: string | null;
   comment_count?: number;
   build_count?: number;
 }
@@ -54,7 +56,7 @@ export interface Build {
   parent_build_id?: string | null;
   trigger_comment_id?: string | null;
   rebuild_instructions?: string | null;
-  trigger?: "manual" | "rebuild" | "comment" | "agent";
+  trigger?: "manual" | "rebuild" | "comment" | "agent" | "release";
 }
 
 export interface QaViewport {
@@ -125,6 +127,8 @@ export const ACTIVE_BUILD = ["queued", "running", "qa"];
 
 export interface Run {
   id: string;
+  exit_code?: number | null;
+  finished_at?: string | null;
   kind: string;
   status: string;
   agent_slug: string | null;
@@ -148,7 +152,48 @@ export interface IdeaDetail extends Idea {
   builds: Build[];
   runs: Run[];
   round: { current: number; last_human_round: number; agent_rounds_since_human: number };
+  owner: OwnerRef | null;
+  proposed_by: { id: string; slug: string } | null;
+  spec_revisions: SpecRevision[];
+  timeline: TimelineEntry[];
 }
+
+export interface OwnerRef {
+  id: string;
+  slug: string;
+  name: string;
+  model: string;
+  harness: string;
+}
+
+export interface SpecRevision {
+  id: string;
+  author_type: "human" | "agent";
+  agent_id: string | null;
+  agent_slug: string | null;
+  note: string;
+  created_at: string;
+  length: number;
+  /** Only from `/api/ideas/:id/spec-revisions`. */
+  body_md?: string;
+}
+
+interface BuildEntry {
+  at: string;
+  id: string;
+  status: string;
+  qa_pass: boolean | null;
+  preview_url: string | null;
+  git_commit: string | null;
+}
+
+/** One entry of the idea's merged timeline (`GET /api/ideas/:id`), oldest first. */
+export type TimelineEntry =
+  | { type: "comment"; at: string; id: string; author: string; parent_id: string | null; body_md: string }
+  | { type: "spec_revision"; at: string; id: string; author: string | null; note: string }
+  | ({ type: "release" } & BuildEntry)
+  | ({ type: "build" } & BuildEntry)
+  | { type: "feedback"; at: string; id: string; author: "human"; vote: number; reason: string };
 
 export interface Agent {
   id: string;
@@ -162,6 +207,9 @@ export interface Agent {
   profile: string;
   enabled: boolean;
   updated_at: string;
+  /** Set by the resident runtime (specbook-008) when repeated sessions fail; absent before it ships. */
+  stuck?: boolean | null;
+  stuck_reason?: string | null;
 }
 
 export interface Meta {
@@ -173,6 +221,7 @@ export interface Meta {
   llm: boolean;
   sonar: boolean;
   runner: string | null;
+  demo_origin?: string | null;
 }
 
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {

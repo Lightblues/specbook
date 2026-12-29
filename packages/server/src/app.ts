@@ -30,7 +30,7 @@ import {
   updateIdea,
 } from "./store.ts";
 import { agentApi } from "./agent-api.ts";
-import { addSpecRevision, createAgentToken, fanOutComment, fanOutFeedback, ideaWithTimeline, listAgentTokens, revokeAgentToken, setOwner } from "./platform.ts";
+import { addSpecRevision, createAgentToken, listSpecRevisions, fanOutComment, fanOutFeedback, ideaWithTimeline, listAgentTokens, revokeAgentToken, setOwner } from "./platform.ts";
 import type { ReleaseService } from "./release.ts";
 import { DEMO_SANDBOX_CSP, demoHostOf, gateAuth, isProxied, QA_ARTIFACT_CSP, servedHost, type SecurityOptions } from "./security.ts";
 import { HttpError, UUID_RE } from "./util.ts";
@@ -229,6 +229,12 @@ export function createApp(opts: AppOptions) {
 
   app.get("/api/ideas/:idOrSlug", async (c) => c.json(await ideaWithTimeline(db, c.req.param("idOrSlug"))));
 
+  // Spec history with bodies, newest first (read-only: the web UI shows revisions and their diffs).
+  app.get("/api/ideas/:idOrSlug/spec-revisions", async (c) => {
+    const idea = await findIdea(db, c.req.param("idOrSlug"));
+    return c.json(await listSpecRevisions(db, idea.id, true));
+  });
+
   app.patch("/api/ideas/:idOrSlug", async (c) => {
     const b = await body(c);
     const title = str(b, "title", { max: 200 });
@@ -367,7 +373,7 @@ export function createApp(opts: AppOptions) {
 
   app.get("/api/runs", async (c) => {
     const q = c.req.query();
-    return c.json(await listRuns(db, { kind: q.kind || undefined, idea: q.idea || undefined, limit: intParam(q.limit) }));
+    return c.json(await listRuns(db, { kind: q.kind || undefined, idea: q.idea || undefined, agent: q.agent || undefined, limit: intParam(q.limit) }));
   });
 
   app.get("/api/runs/:id", async (c) => {

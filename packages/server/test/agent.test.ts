@@ -188,6 +188,9 @@ describe("agent platform against specbook_test", { skip: url ? false : "no SPECB
     assert.ok(d.timeline.some((e: any) => e.type === "spec_revision" && e.note === "tighten scope"));
     const audit = (await db.query(`SELECT action FROM agent_actions WHERE idea_id = $1`, [idea.id])).rows;
     assert.deepEqual(audit.map((r) => r.action), ["spec_update"]);
+    // The web UI reads the history with bodies, newest first (specbook-009).
+    const hist = (await human("GET", `/api/ideas/${idea.slug}/spec-revisions`)).json;
+    assert.deepEqual(hist.map((r: any) => r.body_md), ["# v3", "# v2\n\n- more"]);
   });
 
   test("inbox fan-out: human comment, @mention, agent comment, feedback; mark read", async () => {

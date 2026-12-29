@@ -5,9 +5,9 @@ import { usePageActions, useTrail } from "../lib/chrome.tsx";
 import { absTime, cost, duration, shortId, timeAgo } from "../lib/format.ts";
 import { useApi } from "../lib/hooks.ts";
 import { useTitle } from "../lib/title.ts";
-import { QaDetails, ReviewBadge } from "./idea.tsx";
+import { QaDetails, ReviewBadge } from "./qa.tsx";
 
-const TRIGGER: Record<string, string> = { manual: "Build", rebuild: "Rebuild", comment: "/rebuild comment", agent: "agent change request" };
+const TRIGGER: Record<string, string> = { manual: "Build", rebuild: "Rebuild", comment: "/rebuild comment", agent: "agent change request", release: "Release" };
 
 /** One build: its QA report, lineage, audit metadata and demo link. `/ideas/:slug/builds/:id` (and `/builds/:id`). */
 export function BuildPage() {

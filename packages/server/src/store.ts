@@ -386,9 +386,14 @@ export async function queueBuild(
   return rows[0];
 }
 
-export async function listRuns(db: Db, f: { kind?: string; idea?: string; limit?: number }) {
+export async function listRuns(db: Db, f: { kind?: string; idea?: string; agent?: string; limit?: number }) {
   const where: string[] = [];
   const args: unknown[] = [];
+  if (f.agent) {
+    const agent = await findAgent(db, f.agent);
+    args.push(agent.id);
+    where.push(`r.agent_id = $${args.length}`);
+  }
   if (f.kind) {
     args.push(f.kind);
     where.push(`r.kind = $${args.length}`);

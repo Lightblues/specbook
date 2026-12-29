@@ -234,6 +234,9 @@ describe("against specbook_test", { skip: url ? false : "no SPECBOOK_TEST_DATABA
     assert.deepEqual(kinds.sort(), ["gather", "reflect"]);
     assert.ok(runs.every((x: { status: string; duration_ms: string }) => x.status === "succeeded" && x.duration_ms !== null));
     assert.equal(runs[0].tokens, "42");
+    const scoutRuns = (await call("GET", "/api/runs?agent=scout")).json;
+    assert.deepEqual(scoutRuns.map((x: { kind: string }) => x.kind).sort(), ["gather", "reflect"]);
+    assert.equal((await call("GET", "/api/runs?agent=nobody")).status, 404);
   });
 
   test("debate is bounded to max rounds and reopens after a human comment", async () => {

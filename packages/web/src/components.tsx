@@ -114,3 +114,44 @@ export function EthoLink({ id }: { id: string | null }) {
     </a>
   );
 }
+
+const AVATAR_TONES = [
+  "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300",
+  "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300",
+  "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300",
+  "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300",
+  "bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300",
+  "bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300",
+];
+
+/** Initials on a colour picked from the slug, so one agent always looks the same. `human` is "You". */
+export function Avatar({ slug, name, size = "md" }: { slug: string; name?: string | null; size?: "sm" | "md" | "lg" }) {
+  const human = slug === "human";
+  const label = human ? "You" : (name || slug);
+  const initials = human
+    ? "Y"
+    : label
+        .split(/[\s\-_]+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((w) => w[0]!.toUpperCase())
+        .join("");
+  let h = 0;
+  for (const ch of slug) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const tone = human ? "bg-zinc-200 text-zinc-700 dark:bg-zinc-700 dark:text-zinc-200" : AVATAR_TONES[h % AVATAR_TONES.length];
+  const dim = size === "sm" ? "h-6 w-6 text-[10px]" : size === "lg" ? "h-12 w-12 text-base" : "h-8 w-8 text-xs";
+  return (
+    <span className={`inline-flex shrink-0 items-center justify-center rounded-full font-semibold ${dim} ${tone}`} aria-hidden title={label}>
+      {initials || "?"}
+    </span>
+  );
+}
+
+/** `model × harness`: the pair an owner's history measures. */
+export function ModelHarness({ model, harness }: { model: string; harness: string }) {
+  return (
+    <span className="mono text-xs text-zinc-500 dark:text-zinc-400">
+      {model || "no model"} × {harness}
+    </span>
+  );
+}
