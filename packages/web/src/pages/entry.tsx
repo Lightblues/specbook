@@ -60,7 +60,7 @@ export function EntryPage() {
 
   // A former slug opens the entry under its current one.
   useEffect(() => {
-    if (e && e.slug !== slug) navigate(`${entryPath(e.slug)}${location.search}`, { replace: true });
+    if (e && e.slug !== slug && e.former_slugs?.includes(slug)) navigate(`${entryPath(e.slug)}${location.search}`, { replace: true });
   }, [e, slug, navigate]);
 
   // Poll while a release is in QA, so its result shows up without a reload.
