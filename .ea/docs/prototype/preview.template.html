@@ -90,7 +90,7 @@ function list() {
         <div class="title">${esc(e.title)}</div>
         <div class="pitch">${esc(e.pitch)}</div>
         <div class="meta">${e.rel.slice(0, 3).map(relChip).join("")}</div>
-        <div class="meta">${esc(e.status)}${e.baton ? ` · ${esc(e.baton.layer)}` : ""} · ${(e.tags || []).map((t) => "#" + esc(t)).join(" ")}
+        <div class="meta">${e.score ? `<b>#${esc(e.score)}</b> · ` : ""}${esc(e.status)}${e.baton ? ` · ${esc(e.baton.layer)}` : ""} · ${(e.tags || []).map((t) => "#" + esc(t)).join(" ")}
           ${e.docs.length > 1 ? ` · ${e.docs.length} docs` : ""}</div>
       </div>`).join("") || "<p class='pitch'>No entries match.</p>"}</div>
     <p class="note">Prototype of the entry format (2026-12-29). Data: <code>.ea/docs/prototype/entries/</code>; project fields marked "synced from baton" are read from baton, not written in the entry.</p>`;
@@ -129,6 +129,7 @@ function page(slug) {
         <div class="pitch">${esc(e.pitch)}</div>
         <div class="links">${(e.links || []).map((l) => `<a class="btn ${l.kind === "try" ? "try" : ""} ${l.private ? "private" : ""}" href="${esc(l.url)}" target="_blank" rel="noopener">${LINK_ICON[l.kind] || "↗"} ${esc(l.label)}${l.private ? ' <span class="lock">🔒 private</span>' : ""}</a>`).join("")}
           ${e.source ? `<a class="btn" href="https://baton.easonsi.site/projects/${esc(e.source.split(":")[1])}" target="_blank">◎ baton</a>` : ""}</div>
+        ${e.source && !e.source.startsWith("baton:") ? `<div class="synced">from ${esc(e.source)}${e.score ? ` · my score #${esc(e.score)}` : ""}</div>` : ""}
         ${b ? `<div class="synced">synced from baton · ${esc(b.status)} · ${esc(b.layer)} · ${esc(b.area)}${b.forge ? ` · forge ${Object.entries(b.forge).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}<br>${esc(b.summary)}</div>` : ""}
       </div>
       <div class="layout">

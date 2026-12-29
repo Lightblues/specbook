@@ -18,3 +18,16 @@ names English. `preview.html` renders the same entries as the target pages.
 Frontmatter fields: `kind`, `slug`, `title`, `pitch`, `status`, `tags`, `links` (`label`, `url`, `kind`:
 try / install / repo / docs / board, `private`), `relations` (`relation`, `to`), and for `project` the
 `source: baton:<name>` whose summary, status and edges are synced, not written here.
+
+## External entries from the user's input log (2026-12-29)
+
+Seven `external` entries drawn from `quill:notes/inputs/input.md` (read-only source): multica, task-master,
+deepseek-harness, openai-agents-sdk, claude-science, understand-anything, folo. Picked to show the range of the
+user's own scores (`#s1`…`#s5`), including a negative example. New fields: `score` (the user's own rating) and
+`source` (where the entry came from). The body adds "对照自己的项目" / "我的评价" where the log has a remark.
+
+Proposed boundary with intake (not decided): intake captures everything the user reads (raw, high volume,
+enriched); specbook holds only what is worth keeping as an idea reference (curated, with relations to the
+user's projects and a verdict). Flow: intake exports items through the export protocol; a scout resident (or
+the user, with `specbook promote <intake item>`) turns the few worth keeping into `external` entries that keep
+`source: intake:<item id>`. specbook never crawls GitHub / Product Hunt / Reddit itself.
