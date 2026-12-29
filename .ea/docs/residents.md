@@ -136,6 +136,12 @@ The next step, if wanted, is a dedicated unix user (or a bubblewrap/container sa
 - **Audit outside the agent's reach.** Logs outside the home; transcripts uploaded by the server, not the agent.
 - **Collect from a non-default HOME by pointing the stock collector at it**, rather than teaching the collector
   new roots.
+- **Agent-authored events must not wake the agent they answer.** In the first day (2026-12-29), the release → advisory
+  `review` → inbox wake → release loop woke pip 10 times in a row, until the day cap stopped it. The cap is the
+  backstop. The fix is for `review` events (and other agent-authored ones) to ride along with the next wake; only
+  human events and the daily tick should wake a resident.
+- **A content refusal is not a provider failure.** "Opus 5.5's safeguards flagged this" was classified `provider`,
+  so it was not counted and it backed off. It needs its own class: counted, and no retry with the same prompt.
 
 Proposed skill for the skills review (not created): `resident-agents` — "run a long-lived agent that wakes on
 an inbox or a tick as one harness run per session: home layout, per-session tokens, the decide() guards, audit
