@@ -6,7 +6,13 @@ Direction (user, 2026-12-28): an **Idea incubator** that accumulates interesting
 
 - [x] Fill ideas: 34 Chinese ideas from baton `projects/` and `refs/` (`specbook-005`, `042b2b1`, review). Follow-up: meaningful slugs for Chinese titles (today `q`, `idea-2`, …).
 - [ ] Research: kiln, puzzle-jam (ludus) and vibeU mini apps — problems met, core designs, what specbook should borrow (`specbook-006`, [`references.md`](docs/references.md): problems to plan for and design options with recommendations).
-- [ ] Re-align the architecture with the user after both (autonomy, debate flow, static-only demos, builder choice, COS).
+- [x] Re-aligned (user, 2026-12-29): platform + resident agents, runtime inside specbook, no budget cap at first; QA layer 1 is the gate, layer 2 advisory. `architecture.md` §1A.
+
+## Next · Platform + residents
+
+- [ ] `specbook-007`: agent tokens, inbox, ownership, spec revisions, release endpoint, `specbook` CLI + skill.
+- [ ] `specbook-008` (after 007): resident runtime: homes, config, scheduling, session audit and etho, `residents.md`.
+- [ ] `specbook-009` (after 007): reading-first idea page (Demo, timeline, spec history), resident pages; remove edit/build/debate buttons.
 
 ## M1 · Core Hub & Agora Loop (done, awaiting user UI acceptance)
 
